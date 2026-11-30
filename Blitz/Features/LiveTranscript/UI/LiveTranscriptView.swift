@@ -261,7 +261,7 @@ private struct TranscriptBlockView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
             HStack(spacing: Theme.Spacing.sm) {
-                Text(block.speaker.label)
+                Text(block.label)
                     .font(Theme.Typography.sectionHeader)
                     .foregroundStyle(speakerColor)
                 Text(block.start.formatted(.time(pattern: .hourMinuteSecond(padHourToLength: 2))))
@@ -286,6 +286,9 @@ private struct TranscriptBlockView: View {
         switch block.speaker {
         case .you: Theme.Colors.primaryAction
         case .system: Theme.Colors.textSecondary
+        case .participant:
+            Theme.Colors.transcriptParticipants[
+                ((block.participantNumber ?? 1) - 1) % Theme.Colors.transcriptParticipants.count]
         }
     }
 

@@ -12,6 +12,7 @@ final class DictationCoordinator {
     private let settings: AppSettings
     private let hotKeys: HotKeyManager
     private let injector: TextInjector
+    private let speechModels: SpeechModelManager
     private let settingsCoordinator: SettingsCoordinator
     /// Dialogs and the HUD, so both stay owned by `AppCore`.
     private unowned let core: AppCore
@@ -34,6 +35,9 @@ final class DictationCoordinator {
     @ObservationIgnored private var token = UUID()
     @ObservationIgnored private var target: InjectionTarget?
     @ObservationIgnored private var locale: Locale?
+    @ObservationIgnored private var engine = SpeechEngine.apple
+    /// Only a language picked in Settings: a system default would steer a mixed-language speaker.
+    @ObservationIgnored private var languageHint: String?
     @ObservationIgnored private var enableTask: Task<Void, Never>?
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var transcriptionTask: Task<Void, Never>?
@@ -57,12 +61,13 @@ final class DictationCoordinator {
 
     init(
         settings: AppSettings, hotKeys: HotKeyManager, injector: TextInjector,
-        settingsCoordinator: SettingsCoordinator, core: AppCore,
+        speechModels: SpeechModelManager, settingsCoordinator: SettingsCoordinator, core: AppCore,
         audioDucker: DictationAudioDucker = DictationAudioDucker()
     ) {
         self.settings = settings
         self.hotKeys = hotKeys
         self.injector = injector
+        self.speechModels = speechModels
         self.settingsCoordinator = settingsCoordinator
         self.core = core
         self.audioDucker = audioDucker
@@ -99,7 +104,7 @@ final class DictationCoordinator {
                     title: "Enable Dictation?",
                     message:
                         "Blitz records from your microphone only while you dictate, and transcribes "
-                        + "on this Mac with Apple’s speech model. Audio stays in memory and is never "
+                        + "on this Mac. Audio stays in memory and is never "
                         + "saved or sent anywhere. Typing the text into other apps uses Accessibility.",
                     symbol: "mic", confirmTitle: "Continue", tone: .neutral, confirmRole: .standard),
                 !Task.isCancelled
@@ -166,7 +171,7 @@ final class DictationCoordinator {
 
     /// Settings' Download button; a session runs the same install on demand.
     func downloadLanguage() {
-        guard let resolvedLanguage else { return }
+        guard settings.dictationEngine == .apple, let resolvedLanguage else { return }
         let install = install(resolvedLanguage)
         Task { [weak self] in
             do { try await install.value } catch is CancellationError {
@@ -260,6 +265,13 @@ final class DictationCoordinator {
     }
 
     private func begin(target: InjectionTarget?) {
+        let engine = settings.dictationEngine
+        guard speechModels.isReady(engine) else {
+            field = nil
+            core.showMessage("Download \(engine.title) in Settings › Dictation first", tone: .danger)
+            return
+        }
+        self.engine = engine
         token = UUID()
         let current = token
         phase = .starting
@@ -275,13 +287,14 @@ final class DictationCoordinator {
         startTask = Task { [weak self] in
             guard let self else { return }
             do {
-                guard let locale = await DictationTranscriber.locale(choice: choice) else {
+                guard let locale = await Self.locale(choice: choice, engine: engine) else {
                     throw DictationTranscriber.Failure.unsupportedLanguage
                 }
                 guard token == current else { return }
                 self.locale = locale
+                languageHint = choice.flatMap { QwenLanguage(localeIdentifier: $0)?.rawValue }
                 // Downloads while the user speaks, so the model is usually in place by the end.
-                if await DictationTranscriber.status(of: locale) != .installed {
+                if engine == .apple, await DictationTranscriber.status(of: locale) != .installed {
                     _ = install(locale)
                 }
                 try await capture.start(microphoneID: microphone)
@@ -345,8 +358,10 @@ final class DictationCoordinator {
             }
             do {
                 // Polled, not awaited: a download outlives a cancel, which must not wait for it.
-                while installTask != nil { try await Task.sleep(for: .milliseconds(100)) }
-                let transcript = try await DictationTranscriber.transcribe(tail, locale: locale)
+                while engine == .apple, installTask != nil {
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                let transcript = try await transcribe(tail, locale: locale, engine: engine)
                 guard token == current else { return }
                 deliver(transcript, to: destination, token: current)
             } catch {
@@ -443,8 +458,8 @@ final class DictationCoordinator {
         let overlap = DictationAudioChunks.liveOverlapStart(in: snapshot, before: liveOffset)
         let segment = Array(snapshot[overlap..<end])
         // A failed or cancelled chunk leaves liveOffset alone, so the final pass covers its audio.
-        guard installTask == nil,
-            let transcript = try? await DictationTranscriber.transcribe(segment, locale: locale),
+        guard engine != .apple || installTask == nil,
+            let transcript = await liveTranscript(of: segment, locale: locale),
             token == current
         else { return }
         liveOffset = end
@@ -462,6 +477,34 @@ final class DictationCoordinator {
                 guard let self, token == current else { return }
                 liveDeliveryFailed = true
             })
+    }
+
+    // MARK: - Engines
+
+    /// A local model needs no Apple asset, so a language Apple lacks still yields Qwen's hint.
+    private static func locale(choice: String?, engine: SpeechEngine) async -> Locale? {
+        if let locale = await DictationTranscriber.locale(choice: choice) { return locale }
+        guard engine.model != nil else { return nil }
+        return Locale(identifier: choice ?? Locale.preferredLanguages.first ?? "")
+    }
+
+    private func transcribe(
+        _ samples: [Float], locale: Locale, engine: SpeechEngine
+    ) async throws -> String {
+        guard let model = engine.model else {
+            return try await DictationTranscriber.transcribe(samples, locale: locale)
+        }
+        return try await speechModels.transcribe(samples, model: model, language: languageHint).text
+    }
+
+    private func liveTranscript(of segment: [Float], locale: Locale) async -> String? {
+        let engine = engine
+        guard engine.model != nil else {
+            return try? await transcribe(segment, locale: locale, engine: engine)
+        }
+        // Shielded from accept's cancel, which would stop the helper the final pass needs next.
+        let request = Task { try await self.transcribe(segment, locale: locale, engine: engine) }
+        return try? await request.value
     }
 
     // MARK: - Teardown

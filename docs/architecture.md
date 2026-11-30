@@ -126,8 +126,10 @@ fine too; deciding something with one is what the rule forbids. `showNotice`, `c
 
 New long-lived state belongs on `AppCore`, wired in `start()`. Do not create a competing singleton: this is a singleton, not a container.
 
-Text recognition — the clipboard's and Search Screenshots' — and the clipboard's image downscaling
-are the only work that leaves the process. `AppCore` owns both indexers;
+Text recognition — the clipboard's and Search Screenshots' — the clipboard's image downscaling and
+the downloaded speech models are the only work that leaves the process. `SpeechModelManager` keeps one
+`SpeechModelHelper` per model that is in use and quits it after a minute idle, so Core ML's memory
+goes with it ([speech-models.md](features/speech-models.md)). `AppCore` owns both indexers;
 the stateless `ClipboardTextWorker` runs one bundled `ClipboardTextHelper` per item, from
 `Contents/Helpers`, and reaps it before returning. Vision's and PDFKit's allocations therefore belong
 to a process that exits, and the helper — which has no database, clipboard or settings access — is

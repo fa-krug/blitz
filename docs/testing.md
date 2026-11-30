@@ -110,6 +110,7 @@ While iterating, run the harnesses for the area you touched; the full suite stil
 | notes and snippets | `notes-*`, `snippets-test`, `personal-tool-test` |
 | dictation | `dictation-test`, plus `hotkey-test` for hold to talk and `settings-*` for its keys |
 | live transcript | `live-transcript-test`, plus `settings-*` for its consent key |
+| downloaded speech models | `speech-models-test`, plus `dictation-test` and `live-transcript-test` for each feature's use |
 | quicklinks, Apple Shortcuts, custom commands, uninstall | `quicklink-*`, `apple-shortcut-test`, `mac-tool-test`, `personal-tool-test`, `custom-command-test`, `uninstall-*` |
 | AI, the agent, Quick Actions and MCP | `ai-*`, `agent-policy-test`, `agent-wait-test`, `chat-markdown-test`, `syntax-highlight-test`, `codex-turn-test`, `installed-ai-test`, `apple-intelligence-test`, `shell-tool-test`, `file-tool-test`, `web-fetch-test`, `session-tool-test`, `mac-tool-test`, `personal-tool-test`, `memory-test`, `quick-action-test`, `text-diff-test`, `mcp-*` |
 | extensions and Raycast import | `ext-*`, `symbols-test`, `raycast-test` |
@@ -908,12 +909,24 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
   does, never both; `meeting` and `transcribe` find whichever is listed. Each one's shortcut works
   at any time, and Stop with nothing running says so in the HUD
 - The first Start raises the System Audio Recording prompt. Granted, a video playing in a browser is
-  transcribed as System; denied, only You appears and no error is shown
-- In a call on speakers, the far side appears as System and not again as You
+  transcribed under Speaker 1; denied, only You appears and no error is shown
+- During a recording the other side of a call still hears the user, with headphones and on speakers
+- In a call on speakers, the far side appears as Speaker lines and not again as You; a quick "yes"
+  from the user right after the far side's "yes, …" may still be dropped
+- In a call with two or three remote participants, each gets their own Speaker label and colour,
+  numbered in the order they first speak; a speaker change inside one sentence splits it into two
+  blocks
 - With the panel up over another app, typing still goes to that app, and Escape and ⌘S do nothing
   to the panel; after a click on the panel, Escape closes it and ⌘S opens the save panel
 - With a Dictation language whose model is not downloaded, Start shows the download pill, and its
   cancel leaves nothing running
+- With Speech model set to a model that is not downloaded, Start says to download it in Settings
+  and records nothing; a stopped transcript stays in the panel
+- With Speech model set to Parakeet, dimmed words appear within a couple of seconds of speech and
+  settle at each pause; a silent system side sends nothing (no `SpeechModelHelper` CPU while only
+  You speaks), and a call with two remote voices still splits them by word
+- With Speech model set to Qwen, no dimmed words appear; each passage arrives whole after a pause,
+  under one speaker, and Stop transcribes the tail before the panel reads Stopped
 - Stop finalizes the dimmed words and leaves the panel open on Stopped with the clock frozen; Copy
   puts `[hh:mm:ss] You: …` lines in clipboard history; Save writes `Transcript <date> <time>.md`
 - Closing with unsaved text, or Start with unsaved text, asks first; after a Copy or Save it does not,
@@ -933,6 +946,18 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
   raw and stops live cleanup for that recording; Clean Up retries and reports each failure
 - Closing while a cleanup pass runs cancels it and still asks about unsaved text; a Copy of either
   rendition counts as saved
+
+### Speech models
+
+- In Settings › Dictation and › Live Transcript, choosing a Parakeet or Qwen model shows its size and
+  Download; the download shows bytes and a bar, Cancel leaves nothing behind, and a finished one says
+  Installed with Remove, which asks first. Choosing another model while one downloads keeps it going
+- Each of the four models transcribes a short and a long dictation; Activity Monitor shows one
+  `SpeechModelHelper` per model in use, gone a minute after the last request
+- Dictation on one model and Live Transcript on another run side by side, each on its own helper
+- A chosen model that is not downloaded is reported when the feature starts, and nothing records
+- Debug and Release both embed `Contents/Helpers/SpeechModelHelper`, signed, with both slices in
+  Release
 
 ### Reminders
 

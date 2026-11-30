@@ -91,9 +91,11 @@ enum SettingsFileSchema {
         case .dictationLanguage: return bind(settings, \.dictationLanguage, accept: language)
         case .dictationDestination: return bind(settings, \.dictationDestination)
         case .dictationPlaysSounds: return bind(settings, \.dictationPlaysSounds)
+        case .dictationEngine: return bind(settings, \.dictationEngine)
         case .dictationLiveInsertion: return bind(settings, \.dictationLiveInsertion)
         case .dictationAdaptsCapitalization:
             return bind(settings, \.dictationAdaptsCapitalization)
+        case .liveTranscriptEngine: return bind(settings, \.liveTranscriptEngine)
         case .liveTranscriptAutoCleanup: return bind(settings, \.liveTranscriptAutoCleanup)
         case .navigationEnabled: return bind(settings, \.navigationEnabled)
         case .menuSearchShowsAppleMenu: return bind(settings, \.menuSearchShowsAppleMenu)
@@ -167,6 +169,7 @@ extension EmojiGridColumns: SettingsFileRawValue {}
 extension JoinWindow: SettingsFileRawValue {}
 extension DictationMode: SettingsFileRawValue {}
 extension DictationDestination: SettingsFileRawValue {}
+extension SpeechEngine: SettingsFileRawValue {}
 
 extension ClipboardRetention: SettingsFileToken {
     var settingsToken: SettingsFileJSON {

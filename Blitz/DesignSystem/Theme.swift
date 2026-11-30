@@ -547,6 +547,10 @@ enum Theme {
         static let dropTarget = Color.accentColor
         /// Progress tint: the message pill's spinner while the work behind it is still running.
         static let progress = Color.blue
+        /// One hue per voice of the other side, after You's blue; it wraps past eight.
+        static let transcriptParticipants: [Color] = [
+            .orange, .green, .pink, .teal, .purple, .yellow, .mint, .indigo
+        ]
         /// A terminal window's page: a flat surface the terminal sits directly on.
         static let terminalSurface = adaptive(
             dark: .srgbInk(0.07, alpha: 1), light: .srgbInk(0.99, alpha: 1))

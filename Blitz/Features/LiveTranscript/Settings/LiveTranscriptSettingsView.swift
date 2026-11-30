@@ -7,7 +7,8 @@ struct LiveTranscriptSettingsView: View {
     @State private var microphoneAccess = Permissions.microphoneAccess()
 
     var body: some View {
-        Form {
+        @Bindable var settings = settings
+        return Form {
             Section {
                 Toggle(isOn: enabledBinding) {
                     SettingsFeatureToggleLabel(
@@ -38,6 +39,14 @@ struct LiveTranscriptSettingsView: View {
                 .foregroundStyle(.secondary)
             }
             .settingsAnchor(.liveTranscriptLiveTranscript)
+
+            SpeechEngineSection(
+                anchor: .liveTranscriptSpeechModel, engine: $settings.liveTranscriptEngine,
+                footer: "Apple’s model streams words as they are said. A downloaded model "
+                    + "transcribes at each pause, and Parakeet previews the words in between; Qwen "
+                    + "times no words, so other voices are split per passage rather than per word."
+            )
+            .settingsEnabled(settings.liveTranscriptEnabled)
 
             LiveTranscriptCleanupSection()
                 .settingsEnabled(settings.liveTranscriptEnabled && settings.aiEnabled)

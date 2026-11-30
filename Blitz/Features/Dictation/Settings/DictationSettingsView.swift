@@ -33,6 +33,13 @@ struct DictationSettingsView: View {
             DictationShortcutSection()
                 .settingsEnabled(settings.dictationEnabled)
 
+            SpeechEngineSection(
+                anchor: .dictationSpeechModel, engine: $settings.dictationEngine,
+                footer: "Downloaded models run on this Mac in a helper that quits after a minute "
+                    + "idle. Parakeet is fast; Qwen covers more languages but is slower."
+            )
+            .settingsEnabled(settings.dictationEnabled)
+
             DictationLanguageSection()
                 .settingsEnabled(settings.dictationEnabled)
 
@@ -154,12 +161,22 @@ private struct DictationLanguageSection: View {
             } label: {
                 SettingsRowTitle(.dictationLanguage, "Language")
             }
-            DictationModelRow(status: coordinator.assetStatus) { coordinator.downloadLanguage() }
+            if settings.dictationEngine == .apple {
+                DictationModelRow(status: coordinator.assetStatus) { coordinator.downloadLanguage() }
+            }
         } header: {
             SettingsSectionHeader(.dictationLanguage)
         } footer: {
-            Text("Apple’s speech model runs on this Mac; macOS downloads each language once.")
+            Text(languageFooter)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    private var languageFooter: String {
+        switch settings.dictationEngine.model?.family {
+        case nil: "Apple’s speech model runs on this Mac; macOS downloads each language once."
+        case .parakeet: "Parakeet detects the language itself, in any of its 25."
+        case .qwen: "Qwen takes the language as a hint, or detects it when it isn’t one it knows."
         }
     }
 

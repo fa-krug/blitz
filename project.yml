@@ -44,6 +44,7 @@ targets:
         excludes:
           - Features/Clipboard/Service/ClipboardTextExtractor.swift
           - Features/Clipboard/Service/ClipboardTextHelper.swift
+          - Features/SpeechModels/Helper
           - Resources/EmojiKeywords
       # A folder reference keeps the packs in their own directory, which `EmojiIndex` lists.
       - path: Blitz/Resources/EmojiKeywords
@@ -54,6 +55,14 @@ targets:
     dependencies:
       - package: SwiftTerm
       - target: ClipboardTextHelper
+        link: false
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
+      # Core ML models load in this child, so quitting it returns their memory.
+      - target: SpeechModelHelper
         link: false
         embed: true
         codeSign: true
@@ -90,3 +99,23 @@ targets:
         EXECUTABLE_NAME: ClipboardTextHelper
         PRODUCT_MODULE_NAME: ClipboardTextHelper
         SKIP_INSTALL: YES
+
+  SpeechModelHelper:
+    type: tool
+    platform: macOS
+    sources:
+      - Blitz/Features/SpeechModels/Helper
+      - Blitz/Features/SpeechModels/Model/SpeechModel.swift
+      - Blitz/Features/SpeechModels/Model/SpeechModelWire.swift
+      - Blitz/Features/SpeechModels/Model/ParakeetWords.swift
+      - Blitz/Features/SpeechModels/Model/QwenLanguage.swift
+      - Blitz/Features/Dictation/Model/DictationAudioChunks.swift
+      - Blitz/Platform/PipeFraming.swift
+    settings:
+      base:
+        # Pinned for the same reason as ClipboardTextHelper's: `SpeechModelWorker` looks it up by name.
+        EXECUTABLE_NAME: SpeechModelHelper
+        PRODUCT_MODULE_NAME: SpeechModelHelper
+        SKIP_INSTALL: YES
+        # Decoding loops over every audio frame, which an unoptimized Debug build makes unusably slow.
+        SWIFT_OPTIMIZATION_LEVEL: -O

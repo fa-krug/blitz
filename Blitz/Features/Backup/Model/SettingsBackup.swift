@@ -103,8 +103,10 @@ struct SettingsBackup: Codable {
         var dictationLanguage: String?
         var dictationDestination: String?
         var dictationPlaysSounds: Bool?
+        var dictationEngine: String?
         var dictationLiveInsertion: Bool?
         var dictationAdaptsCapitalization: Bool?
+        var liveTranscriptEngine: String?
         var liveTranscriptAutoCleanup: Bool?
     }
 
@@ -221,8 +223,10 @@ extension SettingsBackup {
             dictationLanguage: s.dictationLanguage ?? "",
             dictationDestination: s.dictationDestination.rawValue,
             dictationPlaysSounds: s.dictationPlaysSounds,
+            dictationEngine: s.dictationEngine.rawValue,
             dictationLiveInsertion: s.dictationLiveInsertion,
             dictationAdaptsCapitalization: s.dictationAdaptsCapitalization,
+            liveTranscriptEngine: s.liveTranscriptEngine.rawValue,
             liveTranscriptAutoCleanup: s.liveTranscriptAutoCleanup)
 
         let hk = core.hotKeys
@@ -637,12 +641,20 @@ extension SettingsBackup {
             settings.dictationPlaysSounds = flag
             count += 1
         }
+        if let raw = s.dictationEngine, let engine = SpeechEngine(rawValue: raw) {
+            settings.dictationEngine = engine
+            count += 1
+        }
         if let flag = s.dictationLiveInsertion {
             settings.dictationLiveInsertion = flag
             count += 1
         }
         if let flag = s.dictationAdaptsCapitalization {
             settings.dictationAdaptsCapitalization = flag
+            count += 1
+        }
+        if let raw = s.liveTranscriptEngine, let engine = SpeechEngine(rawValue: raw) {
+            settings.liveTranscriptEngine = engine
             count += 1
         }
         if let flag = s.liveTranscriptAutoCleanup {

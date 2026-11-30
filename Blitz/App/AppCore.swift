@@ -221,11 +221,15 @@ final class AppCore {
         paletteCoordinator: paletteCoordinator)
     @ObservationIgnored private(set) lazy var updateCoordinator = UpdateCoordinator(
         store: updateChecker, core: self)
+    /// Lazy: it lists installed models on first use, and no helper runs until one transcribes.
+    @ObservationIgnored private(set) lazy var speechModels = SpeechModelManager()
+    @ObservationIgnored private(set) lazy var speechModelCoordinator = SpeechModelCoordinator(
+        manager: speechModels, core: self)
     @ObservationIgnored private(set) lazy var dictationCoordinator = DictationCoordinator(
-        settings: settings, hotKeys: hotKeys, injector: textInjector,
+        settings: settings, hotKeys: hotKeys, injector: textInjector, speechModels: speechModels,
         settingsCoordinator: settingsCoordinator, core: self)
     @ObservationIgnored private(set) lazy var liveTranscriptCoordinator = LiveTranscriptCoordinator(
-        settings: settings, appIndex: appIndex, core: self)
+        settings: settings, appIndex: appIndex, speechModels: speechModels, core: self)
     @ObservationIgnored private(set) lazy var quickActionCoordinator = QuickActionCoordinator(
         settings: settings, store: quickActionSettings, customActions: customQuickActions,
         injector: textInjector, appIndex: appIndex, hotKeys: hotKeys, favorites: favorites,
@@ -629,6 +633,7 @@ final class AppCore {
         dictationCoordinator.prepareForTermination()
         textInjector.prepareForTermination()
         liveTranscriptCoordinator.prepareForTermination()
+        speechModels.prepareForTermination()
         snippetListener.stop()
         snippetsStore.stop()
         aiChats.reset()

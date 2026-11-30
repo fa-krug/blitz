@@ -34,7 +34,9 @@ struct DictationTest {
 
     static func formatting() {
         typealias Context = DictationTextFormatter.Context
-        func format(_ text: String, _ before: Substring, _ after: Substring = "", adapt: Bool = true) -> String {
+        func format(
+            _ text: String, _ before: Substring, _ after: Substring = "", adapt: Bool = true
+        ) -> String {
             DictationTextFormatter.format(
                 text, context: Context(before: before, after: after), adaptCapitalization: adapt)
         }
@@ -123,7 +125,8 @@ struct DictationTest {
             DictationAudioChunks.liveCut(in: short, from: 0, to: short.count) == 0
                 && !DictationAudioChunks.endsInPause(in: short, from: 0, to: short.count))
 
-        let gap = signal(seconds: 3, level: 0.5) + signal(seconds: 0.4, level: 0)
+        let gap =
+            signal(seconds: 3, level: 0.5) + signal(seconds: 0.4, level: 0)
             + signal(seconds: 2, level: 0.5)
         let cut = DictationAudioChunks.liveCut(in: gap, from: 0, to: gap.count)
         check(
@@ -146,9 +149,11 @@ struct DictationTest {
         check(
             "modes persist by name",
             DictationMode.allCases.map(\.rawValue) == ["toggle", "hold"])
-        check("destinations persist by name", DictationDestination.allCases.map(\.rawValue) == [
-            "paste", "copy", "both"
-        ])
+        check(
+            "destinations persist by name",
+            DictationDestination.allCases.map(\.rawValue) == [
+                "paste", "copy", "both"
+            ])
         check(
             "paste and both paste, copy and both copy",
             DictationDestination.paste.pastes && !DictationDestination.paste.copies
@@ -189,12 +194,16 @@ struct DictationTest {
         check("a volume the user chose is not", !record.matches(0.5))
         record.previous = 0.2
         check("the step before a crash is ours too", record.matches(0.2))
-        check("a record without a device is invalid", !DictationVolumeSnapshot(
-            deviceUID: "", original: 0.5, lastSet: 0.5
-        ).isValid)
-        check("an out-of-range volume is invalid", !DictationVolumeSnapshot(
-            deviceUID: "out", original: 1.5, lastSet: 0.5
-        ).isValid)
+        check(
+            "a record without a device is invalid",
+            !DictationVolumeSnapshot(
+                deviceUID: "", original: 0.5, lastSet: 0.5
+            ).isValid)
+        check(
+            "an out-of-range volume is invalid",
+            !DictationVolumeSnapshot(
+                deviceUID: "out", original: 1.5, lastSet: 0.5
+            ).isValid)
         let encoded = try? JSONEncoder().encode(record)
         check(
             "the record round-trips through its file",
@@ -297,11 +306,12 @@ struct DictationTest {
                 excluded[key.rawValue] != nil && mirrored.values.allSatisfy { $0 != key })
         }
         for key: AppSettingsKey in [
-            .dictationMode, .dictationLanguage, .dictationDestination, .dictationPlaysSounds,
-            .dictationLiveInsertion, .dictationAdaptsCapitalization
+            .dictationEngine, .dictationMode, .dictationLanguage, .dictationDestination,
+            .dictationPlaysSounds, .dictationLiveInsertion, .dictationAdaptsCapitalization
         ] {
             check("\(key.rawValue) rides a backup", mirrored.values.contains(key))
         }
+        check("the engine is mirrored by its own name", mirrored["dictationEngine"] == .dictationEngine)
         check(
             "the file cannot switch Dictation on or name a microphone",
             SettingsFileKey(rawValue: "dictation.enabled") == nil
@@ -310,6 +320,7 @@ struct DictationTest {
             "the file carries the ordinary preferences",
             SettingsFileKey(rawValue: "dictation.mode") == .dictationMode
                 && SettingsFileKey(rawValue: "dictation.language") == .dictationLanguage
+                && SettingsFileKey(rawValue: "dictation.engine") == .dictationEngine
                 && SettingsFileKey(rawValue: "dictation.insertsWhileRecording") == .dictationLiveInsertion)
     }
 }

@@ -1,4 +1,4 @@
-// Live Transcript's merging of two speakers' results, its exports, its consent key, and AI cleanup.
+// Live Transcript's merging, echoes, participants, exports, consent key, AI cleanup and chunking.
 
 import Foundation
 
@@ -22,6 +22,8 @@ struct LiveTranscriptTest {
         volatileResults()
         interleaving()
         emptiness()
+        participants()
+        echoes()
         exports()
         cleanupValidation()
         renditions()
@@ -32,6 +34,16 @@ struct LiveTranscriptTest {
         plannerSizes()
         promptContext()
         promptReplies()
+        promptParticipantLabels()
+        timelineSpeakers()
+        timelineParts()
+        voiceWindows()
+        clustering()
+        voiceFeatures()
+        chunkSilence()
+        chunkCuts()
+        chunkPreviews()
+        chunkEvents()
         settingsKeys()
         print("\(passes) passed, \(failures) failed")
         exit(failures == 0 ? 0 : 1)
@@ -44,7 +56,15 @@ struct LiveTranscriptTest {
     // MARK: - Merging
 
     static func speakers() {
-        check("speakers are labelled", TranscriptSpeaker.allCases.map(\.label) == ["You", "System"])
+        let transcript = LiveTranscript()
+        check(
+            "speakers are labelled",
+            [TranscriptSpeaker.you, .system, .participant(4)].map(transcript.label(of:))
+                == ["You", "System", "Speaker 1"])
+        check(
+            "speakers know their source",
+            TranscriptSpeaker.you.source == .microphone && TranscriptSpeaker.system.source == .system
+                && TranscriptSpeaker.participant(0).source == .system)
     }
 
     static func volatileResults() {
@@ -341,10 +361,100 @@ struct LiveTranscriptTest {
             }())
     }
 
+    // MARK: - Participants
+
+    static func participants() {
+        var transcript = LiveTranscript()
+        transcript.apply(text: "so the", start: .seconds(1), isFinal: false, from: .participant(3))
+        let id = transcript.segments.first?.id
+        transcript.apply(
+            [
+                .init(speaker: .participant(3), start: .seconds(1), text: "So the plan is"),
+                .init(speaker: .participant(1), start: .seconds(3), text: " sounds good")
+            ],
+            isFinal: true, from: .system)
+        check(
+            "a diarized final splits into its speakers",
+            texts(transcript) == ["So the plan is", "sounds good"]
+                && transcript.segments.map(\.speaker) == [.participant(3), .participant(1)])
+        check("its first part keeps the volatile's identity", transcript.segments.first?.id == id)
+        check(
+            "participants number in the order they first speak",
+            transcript.blocks(.original).map(\.label) == ["Speaker 1", "Speaker 2"]
+                && transcript.blocks(.original).map(\.participantNumber) == [1, 2])
+
+        transcript.apply(text: "me too", start: .seconds(5), isFinal: false, from: .participant(1))
+        check(
+            "a system volatile replaces only the system source's volatile",
+            texts(transcript) == ["So the plan is", "sounds good", "me too"])
+        transcript.apply(text: "right", start: .seconds(6), isFinal: false, from: .you)
+        check("and the microphone's volatile is its own", transcript.segments.count == 4)
+
+        transcript.relabel(participant: 1, as: 3)
+        check(
+            "a merge relabels the younger voice as the older one",
+            transcript.segments.prefix(3).allSatisfy { $0.speaker == .participant(3) })
+        check(
+            "and joins their blocks",
+            transcript.blocks(.original).map(\.label) == ["Speaker 1", "You"])
+        check(
+            "the plain text names participants",
+            transcript.plainText(.original).hasPrefix("[00:00:01] Speaker 1: So the plan is"))
+
+        var blank = LiveTranscript()
+        blank.apply(
+            [.init(speaker: .participant(0), start: .zero, text: "  ")], isFinal: true, from: .system)
+        check("a blank part is dropped", blank.isEmpty)
+    }
+
+    static func echoes() {
+        let played = "we should move the launch to next week then"
+        var later = LiveTranscript()
+        later.apply(text: played, start: .seconds(10), isFinal: true, from: .participant(0))
+        later.apply(
+            text: "should move the launch to next week", start: .seconds(11), isFinal: true, from: .you)
+        check("an overheard line after the played one is dropped", texts(later) == [played])
+
+        var earlier = LiveTranscript()
+        earlier.apply(
+            text: "should move the lunch to next week", start: .seconds(11), isFinal: true, from: .you)
+        earlier.apply(text: played, start: .seconds(10), isFinal: true, from: .system)
+        check("one the played line arrives after is dropped too", texts(earlier) == [played])
+
+        var reply = LiveTranscript()
+        reply.apply(text: "can you hear me now", start: .seconds(1), isFinal: true, from: .participant(0))
+        reply.apply(text: "yes I can hear you fine", start: .seconds(3), isFinal: true, from: .you)
+        check("a reply reusing the question's words stays", reply.segments.count == 2)
+
+        var far = LiveTranscript()
+        far.apply(text: played, start: .seconds(10), isFinal: true, from: .system)
+        far.apply(text: played, start: .seconds(40), isFinal: true, from: .you)
+        check("the same words long after are the user's own", far.segments.count == 2)
+
+        var short = LiveTranscript()
+        short.apply(text: "okay let's start", start: .seconds(1), isFinal: true, from: .system)
+        short.apply(text: "Okay.", start: .seconds(2), isFinal: true, from: .you)
+        short.apply(text: "okay", start: .seconds(9), isFinal: true, from: .you)
+        check(
+            "a short line is an echo only right beside the phrase",
+            texts(short) == ["okay let's start", "okay"])
+
+        var cleaned = LiveTranscript()
+        cleaned.apply(
+            text: "should move the launch to next week", start: .seconds(11), isFinal: true, from: .you)
+        cleaned.applyCleanup("Should move the launch to next week.", to: cleaned.segments.map(\.id))
+        cleaned.apply(text: played, start: .seconds(10), isFinal: true, from: .system)
+        check("a cleaned line is never dropped", cleaned.segments.count == 2)
+
+        check(
+            "words ignore case and punctuation",
+            TranscriptEcho.words(of: "Hello, World! It's 5.") == ["hello", "world", "it", "s", "5"])
+    }
+
     // MARK: - Planner
 
     static func next(
-        _ transcript: LiveTranscript, now: Int, heard: [TranscriptSpeaker: Duration] = [:],
+        _ transcript: LiveTranscript, now: Int, heard: [TranscriptSource: Duration] = [:],
         excluding inFlight: Set<UUID> = [], flush: Bool = false
     ) -> TranscriptCleanupPlanner.Chunk? {
         TranscriptCleanupPlanner.next(
@@ -359,32 +469,32 @@ struct LiveTranscriptTest {
         var you = LiveTranscript()
         you.apply(text: sentence, start: .seconds(10), isFinal: true, from: .you)
         let only = id(you, sentence)
-        check("an unsettled run waits", next(you, now: 12, heard: [.you: .seconds(11)]) == nil)
+        check("an unsettled run waits", next(you, now: 12, heard: [.microphone: .seconds(11)]) == nil)
         check(
             "a settled run after a pause is ready",
-            next(you, now: 14, heard: [.you: .seconds(11)]) == .clean([only]))
+            next(you, now: 14, heard: [.microphone: .seconds(11)]) == .clean([only]))
         check(
             "a settled run without a pause or turn waits",
-            next(you, now: 14, heard: [.you: .milliseconds(13_000)]) == nil)
+            next(you, now: 14, heard: [.microphone: .milliseconds(13_000)]) == nil)
         check("a speaker never heard counts as paused", next(you, now: 14) == .clean([only]))
 
         var speaking = you
         speaking.apply(text: "and", start: .seconds(16), isFinal: false, from: .you)
         check(
             "a speaker with a volatile is still speaking",
-            next(speaking, now: 30, heard: [.you: .seconds(11)]) == nil)
+            next(speaking, now: 30, heard: [.microphone: .seconds(11)]) == nil)
 
         var answered = you
         answered.apply(text: "ok", start: .seconds(12), isFinal: false, from: .system)
         check(
             "the other speaker after the run is a turn change",
-            next(answered, now: 14, heard: [.you: .milliseconds(13_900)]) == .clean([only]))
+            next(answered, now: 14, heard: [.microphone: .milliseconds(13_900)]) == .clean([only]))
         check(
             "a turn change still waits for settle",
-            next(answered, now: 13, heard: [.you: .milliseconds(12_900)]) == nil)
+            next(answered, now: 13, heard: [.microphone: .milliseconds(12_900)]) == nil)
         check(
             "flush makes an unsettled run ready",
-            next(speaking, now: 10, heard: [.you: .seconds(10)], flush: true) == .clean([only]))
+            next(speaking, now: 10, heard: [.microphone: .seconds(10)], flush: true) == .clean([only]))
 
         var long = LiveTranscript()
         for second in stride(from: 0, through: 12, by: 2) {
@@ -394,10 +504,10 @@ struct LiveTranscriptTest {
         let ids = long.segments.filter(\.isFinal).map(\.id)
         check(
             "a long run waits until its settled part is long",
-            next(long, now: 13, heard: [.you: .seconds(13)]) == nil)
+            next(long, now: 13, heard: [.microphone: .seconds(13)]) == nil)
         check(
             "then its settled part is ready mid-turn",
-            next(long, now: 15, heard: [.you: .seconds(15)]) == .clean(Array(ids.prefix(6))))
+            next(long, now: 15, heard: [.microphone: .seconds(15)]) == .clean(Array(ids.prefix(6))))
     }
 
     static func plannerRuns() {
@@ -430,7 +540,7 @@ struct LiveTranscriptTest {
         let paragraphs = skipping.segments.filter { $0.text == paragraph }.map(\.id)
         check(
             "an unready run is passed over for a later ready one",
-            next(skipping, now: 20, heard: [.you: .seconds(20)], excluding: [id(skipping, "busy")])
+            next(skipping, now: 20, heard: [.microphone: .seconds(20)], excluding: [id(skipping, "busy")])
                 == .clean(paragraphs))
 
         var tiny = LiveTranscript()
@@ -517,11 +627,11 @@ struct LiveTranscriptTest {
 
         check(
             "a message delimits the context from the passage",
-            TranscriptCleanupPrompt.message(passage: "um yes", speaker: .system, context: "You: Hi.")
+            TranscriptCleanupPrompt.message(passage: "um yes", speaker: "System", context: "You: Hi.")
                 == "Earlier in the conversation (reference only):\nYou: Hi.\n\nPassage (System):\num yes")
         check(
             "without context the message is the passage",
-            TranscriptCleanupPrompt.message(passage: "um yes", speaker: .you, context: nil)
+            TranscriptCleanupPrompt.message(passage: "um yes", speaker: "You", context: nil)
                 == "Passage (You):\num yes")
         check(
             "the instructions guard against the passage",
@@ -562,7 +672,335 @@ struct LiveTranscriptTest {
         check("a short passage may shrink", cleaned("Yes.", "um um yes yes") == "Yes.")
     }
 
+    static func promptParticipantLabels() {
+        var transcript = LiveTranscript()
+        transcript.apply(text: "first point here", start: .seconds(1), isFinal: true, from: .participant(5))
+        transcript.apply(text: "second point here", start: .seconds(2), isFinal: true, from: .participant(2))
+        let second = transcript.segments[1].id
+        check(
+            "context lines carry participant labels",
+            TranscriptCleanupPrompt.context(before: [second], in: transcript)
+                == "Speaker 1: first point here")
+        check(
+            "an echoed participant header is stripped",
+            TranscriptCleanupPrompt.cleaned(from: "Passage (Speaker 2): Fine.", original: "fine")
+                == "Fine.")
+    }
+
+    // MARK: - Diarization
+
+    static func timeline(_ events: [SpeakerClusterer.Event]) -> SpeakerTimeline {
+        var timeline = SpeakerTimeline()
+        for event in events { timeline.apply(event) }
+        return timeline
+    }
+
+    static func timelineSpeakers() {
+        var timeline = SpeakerTimeline()
+        check("an empty timeline knows no one", timeline.speaker(at: .seconds(1)) == nil)
+        timeline.apply(.assigned(window: 1, speaker: 0))
+        check("a gap before it is not settled", timeline.settledThrough == .zero)
+        timeline.apply(.assigned(window: 0, speaker: nil))
+        check(
+            "settled time follows the first gap",
+            timeline.settledThrough == .milliseconds(2_000))
+        check("the latest voice is known", timeline.latestSpeaker == 0)
+        check("a word near a window takes its voice", timeline.speaker(at: .milliseconds(1_200)) == 0)
+        check("a word beyond reach has none", timeline.speaker(at: .seconds(4)) == nil)
+        timeline.apply(.assigned(window: 2, speaker: 1))
+        timeline.apply(.merged(from: 1, into: 0))
+        check(
+            "a merge relabels windows and the latest voice",
+            timeline.speaker(at: .milliseconds(1_750)) == 0 && timeline.latestSpeaker == 0)
+    }
+
+    static func words(_ spec: [(String, Int)]) -> [TranscriptWord] {
+        spec.map { text, start in
+            TranscriptWord(text: text, start: .milliseconds(start), end: .milliseconds(start + 400))
+        }
+    }
+
+    static func timelineParts() {
+        // Windows 0–3 are voice 0, 4–8 voice 1: centres 0.75 s … 4.75 s.
+        let speakers = timeline(
+            (0...8).map { .assigned(window: $0, speaker: $0 < 4 ? 0 : 1) })
+        let said = words([
+            ("Shall", 400), (" we", 900), (" start", 1_400), (" yes", 2_800), (" let's", 3_300),
+            (" go", 3_800), (" now", 4_300)
+        ])
+        let parts = speakers.parts(
+            of: said, text: "Shall we start yes let's go now", start: .milliseconds(400),
+            end: .milliseconds(4_700), offset: .seconds(10))
+        check(
+            "a final splits where the voice changes",
+            parts.map(\.speaker) == [.participant(0), .participant(1)]
+                && parts.map(\.text) == ["Shall we start", " yes let's go now"])
+        check("each part starts at its first word, offset", parts.last?.start == .milliseconds(12_800))
+
+        let blip = timeline(
+            (0...12).map { .assigned(window: $0, speaker: $0 == 6 ? 1 : 0) })
+        let steady = blip.parts(
+            of: words((0..<12).map { (" w", 300 + $0 * 500) }), text: "", start: .zero,
+            end: .seconds(6), offset: .zero)
+        check("a blip shorter than a turn folds into its neighbours", steady.count == 1)
+
+        let none = SpeakerTimeline().parts(
+            of: words([("hi", 0)]), text: "hi", start: .zero, end: .seconds(1), offset: .zero)
+        check("with no voices the words stay System", none.map(\.speaker) == [.system])
+        let untimed = speakers.parts(
+            of: [], text: "hello", start: .seconds(1), end: .seconds(2), offset: .seconds(1))
+        check(
+            "a result without word times takes the voice at its middle",
+            untimed == [.init(speaker: .participant(0), start: .seconds(2), text: "hello")])
+    }
+
+    static func frames(
+        _ coefficients: [Float], level: Float = -20, count: Int
+    ) -> [VoiceFeatureExtractor.Frame] {
+        (0..<count).map { index in
+            let wobble = Float(index % 7) * 0.1 - 0.3
+            return VoiceFeatureExtractor.Frame(
+                coefficients: coefficients.map { $0 + wobble }, level: level)
+        }
+    }
+
+    static func voiceWindows() {
+        var builder = VoiceWindowBuilder()
+        let dims = VoiceFeatureExtractor.coefficientCount
+        let voice = frames(Array(repeating: 1, count: dims), count: VoiceWindow.frames)
+        let first = builder.append(voice)
+        check("a full window is emitted", first.count == 1 && first.first?.index == 0)
+        check("with a voice when it holds speech", first.first?.voice != nil)
+        let quiet = builder.append(frames(Array(repeating: 1, count: dims), level: -80, count: 150))
+        check("each step adds a window", quiet.map(\.index) == [1, 2, 3])
+        check("one without enough speech has no voice", quiet.last?.voice == nil)
+        check("a short tail is covered by the last window", builder.finish().isEmpty)
+        check(
+            "window times step by half a second",
+            VoiceWindow(index: 2, voice: nil).center == .milliseconds(1_750)
+                && VoiceWindow(index: 2, voice: nil).end == .milliseconds(2_500))
+    }
+
+    static func clustering() {
+        let dims = VoiceFeatureExtractor.coefficientCount
+        let low = VoiceStats(frames(Array(repeating: 0, count: dims), count: 100))
+        let high = VoiceStats(frames(Array(repeating: 3, count: dims), count: 100))
+        check("a voice is no distance from itself", low.distance(to: low) < 0.001)
+        check("two voices are far apart", low.distance(to: high) > SpeakerClusterer.newVoice)
+        check("an empty voice is infinitely far", VoiceStats().distance(to: low) == .infinity)
+
+        var clusterer = SpeakerClusterer()
+        func add(_ index: Int, _ voice: VoiceStats?) -> [SpeakerClusterer.Event] {
+            clusterer.add(VoiceWindow(index: index, voice: voice))
+        }
+        check("the first voice opens speaker 0", add(0, low) == [.assigned(window: 0, speaker: 0)])
+        check("the same voice joins it", add(1, low) == [.assigned(window: 1, speaker: 0)])
+        check("a new voice waits for a second window", add(2, high).isEmpty)
+        check(
+            "which confirms a new speaker for both",
+            add(3, high) == [.assigned(window: 2, speaker: 1), .assigned(window: 3, speaker: 1)])
+        check("silence has no speaker", add(4, nil) == [.assigned(window: 4, speaker: nil)])
+
+        var straddle = SpeakerClusterer()
+        _ = straddle.add(VoiceWindow(index: 0, voice: low))
+        _ = straddle.add(VoiceWindow(index: 1, voice: high))
+        check(
+            "a lone odd window goes to the nearest voice",
+            straddle.add(VoiceWindow(index: 2, voice: low))
+                == [.assigned(window: 1, speaker: 0), .assigned(window: 2, speaker: 0)])
+        check("finishing settles nothing left", straddle.finish().isEmpty)
+
+        var pending = SpeakerClusterer()
+        _ = pending.add(VoiceWindow(index: 0, voice: low))
+        _ = pending.add(VoiceWindow(index: 1, voice: high))
+        check("finishing settles a waiting window", pending.finish() == [.assigned(window: 1, speaker: 0)])
+    }
+
+    static func voiceFeatures() {
+        guard var extractor = VoiceFeatureExtractor() else {
+            check("the extractor builds", false)
+            return
+        }
+        func tone(_ hertz: Double, seconds: Double) -> [Float] {
+            (0..<Int(seconds * VoiceFeatureExtractor.sampleRate)).map {
+                Float(0.3 * sin(2 * Double.pi * hertz * Double($0) / VoiceFeatureExtractor.sampleRate))
+            }
+        }
+        let first = extractor.append(Array(tone(220, seconds: 1).prefix(1_000)))
+        let rest = extractor.append(Array(tone(220, seconds: 1).dropFirst(1_000)))
+        check("a second of audio is a hundred-odd frames", first.count + rest.count == 98)
+        check(
+            "frames carry every coefficient",
+            rest.allSatisfy { $0.coefficients.count == VoiceFeatureExtractor.coefficientCount })
+        // Pre-emphasis takes some 20 dB off a low tone, as it does off a voice's fundamental.
+        check("a tone is loud", rest.allSatisfy { $0.level > -45 })
+        var silent = VoiceFeatureExtractor()
+        check(
+            "silence is quiet",
+            silent?.append(Array(repeating: 0, count: 1_600)).allSatisfy { $0.level < -100 } ?? false)
+        var other = VoiceFeatureExtractor()
+        let low = VoiceStats(rest)
+        let high = VoiceStats(other?.append(tone(1_800, seconds: 1)) ?? [])
+        check("different spectra are different voices", low.distance(to: high) > SpeakerClusterer.newVoice)
+    }
+
     // MARK: - Settings
+
+    // MARK: - Chunking for a downloaded model
+
+    static let rate = TranscriptChunker.sampleRate
+
+    static func tone(seconds: Double, amplitude: Float = 0.1) -> [Float] {
+        (0..<Int(seconds * Double(rate))).map {
+            amplitude * Float(sin(2 * Double.pi * 300 * Double($0) / Double(rate)))
+        }
+    }
+
+    static func silence(seconds: Double) -> [Float] {
+        Array(repeating: 0, count: Int(seconds * Double(rate)))
+    }
+
+    /// Fed a tenth of a second at a time, as capture hands it over.
+    static func feed(_ samples: [Float], to chunker: inout TranscriptChunker) -> [TranscriptChunker.Output] {
+        stride(from: 0, to: samples.count, by: rate / 10).flatMap {
+            chunker.append(Array(samples[$0..<min($0 + rate / 10, samples.count)]))
+        }
+    }
+
+    static func finals(_ outputs: [TranscriptChunker.Output]) -> [TranscriptChunker.Chunk] {
+        outputs.compactMap { if case .final(let chunk) = $0 { chunk } else { nil } }
+    }
+
+    static func previews(_ outputs: [TranscriptChunker.Output]) -> [TranscriptChunker.Chunk] {
+        outputs.compactMap { if case .preview(let chunk) = $0 { chunk } else { nil } }
+    }
+
+    static func chunkSilence() {
+        check("silence has no voice", TranscriptChunker.voicedSpan(in: silence(seconds: 1), 0..<rate) == nil)
+        check(
+            "a quiet room has no voice",
+            TranscriptChunker.voicedSpan(in: tone(seconds: 1, amplitude: 0.002), 0..<rate) == nil)
+        let passage = silence(seconds: 1) + tone(seconds: 1) + silence(seconds: 1)
+        check(
+            "a voice is found and padded",
+            TranscriptChunker.voicedSpan(in: passage, 0..<passage.count)
+                == (rate - TranscriptChunker.voicePadding)..<(2 * rate + TranscriptChunker.voicePadding))
+
+        var chunker = TranscriptChunker(previews: true)
+        let outputs = feed(silence(seconds: 7), to: &chunker)
+        check(
+            "silence is dropped without a request",
+            !outputs.isEmpty && outputs.allSatisfy { $0 == .silence })
+        check(
+            "and never held for long",
+            chunker.open.count < TranscriptChunker.minimumFinalSamples + TranscriptChunker.checkSamples)
+        check("nor previewed", previews(outputs).isEmpty)
+        check("a silent tail is no final", chunker.finish() == .silence)
+    }
+
+    static func chunkCuts() {
+        check("a short passage is not cut", TranscriptChunker.cut(in: tone(seconds: 1.5)) == nil)
+        check("an unbroken passage waits", TranscriptChunker.cut(in: tone(seconds: 5)) == nil)
+        let paused = tone(seconds: 1.8) + silence(seconds: 0.6)
+        check(
+            "a pause is a cut, inside the pause",
+            TranscriptChunker.cut(in: paused).map { $0 > 18 * rate / 10 } ?? false)
+        let long = tone(seconds: 12)
+        check(
+            "a passage too long is cut late in it",
+            TranscriptChunker.cut(in: long).map { $0 >= 9 * rate && $0 <= 12 * rate } ?? false)
+
+        var chunker = TranscriptChunker(previews: false)
+        let spoken = finals(feed(tone(seconds: 2.5) + silence(seconds: 1), to: &chunker))
+        check(
+            "a sentence and its pause make one final",
+            spoken.count == 1 && spoken.first?.start == 0
+                && (spoken.first?.end ?? 0) >= 5 * rate / 2)
+        check("the pause's sliver is no final", chunker.finish() == .silence)
+
+        var monologue = TranscriptChunker(previews: false)
+        var cuts = finals(feed(tone(seconds: 30), to: &monologue))
+        if case .final(let tail) = monologue.finish() { cuts.append(tail) }
+        check(
+            "a monologue is cut in bounded finals",
+            cuts.count >= 3 && cuts.allSatisfy { $0.samples.count <= TranscriptChunker.maximumFinalSamples })
+        check(
+            "which follow each other without a gap, in time order",
+            cuts.first?.start == 0 && cuts.last?.end == 30 * rate
+                && zip(cuts, cuts.dropFirst()).allSatisfy { $0.end == $1.start })
+        check(
+            "finalized audio is dropped",
+            monologue.open.isEmpty && monologue.start == 30 * rate)
+    }
+
+    static func chunkPreviews() {
+        check(
+            "a preview waits for a second of audio",
+            !TranscriptChunker.previewIsDue(open: rate / 2, sincePreview: 2 * rate))
+        check(
+            "and for its interval",
+            !TranscriptChunker.previewIsDue(open: 2 * rate, sincePreview: rate)
+                && TranscriptChunker.previewIsDue(open: 3 * rate / 2, sincePreview: 3 * rate / 2))
+
+        var chunker = TranscriptChunker(previews: true)
+        let shown = previews(feed(tone(seconds: 6), to: &chunker))
+        check(
+            "the open audio is previewed every second and a half",
+            shown.map(\.end) == [3, 6, 9, 12].map { $0 * rate / 2 } && shown.allSatisfy { $0.start == 0 })
+
+        var qwen = TranscriptChunker(previews: false)
+        check("a model too slow for previews gets none", previews(feed(tone(seconds: 6), to: &qwen)).isEmpty)
+
+        var turns = TranscriptChunker(previews: true)
+        let outputs = feed(tone(seconds: 2.5) + silence(seconds: 0.7) + tone(seconds: 3), to: &turns)
+        let finalAt = outputs.firstIndex { if case .final = $0 { true } else { false } }
+        let cut = finals(outputs).first?.end ?? 0
+        check(
+            "after a final, previews show only what follows it",
+            finalAt != nil
+                && outputs[(finalAt ?? 0)...].allSatisfy {
+                    if case .preview(let chunk) = $0 { chunk.start >= cut } else { true }
+                })
+    }
+
+    static func chunkEvents() {
+        func close(_ lhs: Duration?, _ rhs: Duration) -> Bool {
+            guard let lhs else { return false }
+            return abs((lhs - rhs) / .milliseconds(1)) < 1
+        }
+        let chunk = TranscriptChunker.Chunk(start: 2 * rate, samples: silence(seconds: 2))
+        check(
+            "a chunk sits on the source clock", chunk.startTime == .seconds(2) && chunk.endTime == .seconds(4)
+        )
+        let timed = TranscriptChunker.event(
+            from: SpeechModelWire.Transcription(
+                text: " hello world ",
+                words: [
+                    SpeechModelWire.Word(text: " hello", start: 0.5, end: 0.9),
+                    SpeechModelWire.Word(text: " world", start: 1, end: 1.4)
+                ]),
+            of: chunk, isFinal: true)
+        check("the reply is trimmed", timed?.text == "hello world" && timed?.isFinal == true)
+        check(
+            "its words move onto the source clock",
+            close(timed?.words.first?.start, .milliseconds(2_500))
+                && close(timed?.words.last?.end, .milliseconds(3_400))
+                && timed?.words.first?.text == " hello")
+        check(
+            "and it spans its words",
+            close(timed?.start, .milliseconds(2_500)) && close(timed?.end, .milliseconds(3_400)))
+        let untimed = TranscriptChunker.event(
+            from: SpeechModelWire.Transcription(text: "hallo", words: []), of: chunk, isFinal: false)
+        check(
+            "a reply without word times spans its chunk",
+            untimed?.start == .seconds(2) && untimed?.end == .seconds(4) && untimed?.words == []
+                && untimed?.isFinal == false)
+        check(
+            "a blank reply is nothing",
+            TranscriptChunker.event(
+                from: SpeechModelWire.Transcription(text: " \n", words: []), of: chunk, isFinal: true)
+                == nil)
+    }
 
     static func settingsKeys() {
         let excluded = SettingsBackupCoverage.deliberatelyExcluded
@@ -574,6 +1012,6 @@ struct LiveTranscriptTest {
         check(
             "the file cannot switch Live Transcript on",
             SettingsFileKey.allCases.filter { $0.rawValue.lowercased().contains("transcript") }
-                == [.liveTranscriptAutoCleanup])
+                == [.liveTranscriptEngine, .liveTranscriptAutoCleanup])
     }
 }

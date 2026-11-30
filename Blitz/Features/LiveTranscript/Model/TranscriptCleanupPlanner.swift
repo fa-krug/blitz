@@ -20,7 +20,7 @@ enum TranscriptCleanupPlanner {
     static let minCharacters = 15
 
     static func next(
-        in transcript: LiveTranscript, now: Duration, lastHeard: [TranscriptSpeaker: Duration],
+        in transcript: LiveTranscript, now: Duration, lastHeard: [TranscriptSource: Duration],
         excluding inFlight: Set<UUID>, flush: Bool
     ) -> Chunk? {
         let segments = transcript.segments
@@ -60,13 +60,14 @@ enum TranscriptCleanupPlanner {
     /// A chunk always ends on a settled segment, so nothing can later land inside it.
     private static func readyPart(
         of run: Range<Int>, in segments: [LiveTranscript.Segment], now: Duration,
-        lastHeard: [TranscriptSpeaker: Duration]
+        lastHeard: [TranscriptSource: Duration]
     ) -> ArraySlice<LiveTranscript.Segment>? {
         let speaker = segments[run.lowerBound].speaker
         let settled = segments[run].prefix { now - $0.start >= settle }
         let turnChanged = segments[run.upperBound...].contains { $0.speaker != speaker }
-        let stillSpeaking = segments.contains { $0.speaker == speaker && !$0.isFinal }
-        let paused = !stillSpeaking && (lastHeard[speaker].map { now - $0 >= pause } ?? true)
+        let stillSpeaking = segments.contains { $0.speaker.source == speaker.source && !$0.isFinal }
+        let paused =
+            !stillSpeaking && (lastHeard[speaker.source].map { now - $0 >= pause } ?? true)
         if settled.count == run.count, turnChanged || paused { return settled }
         if !settled.isEmpty, joined(settled).count >= longRun { return settled }
         return nil

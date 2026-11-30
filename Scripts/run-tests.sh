@@ -467,6 +467,9 @@ run dictation-test         Blitz/Features/Dictation/Model/*.swift \
                            Blitz/Features/Settings/Model/SettingsFileKey.swift \
                            Blitz/Features/Backup/Model/SettingsBackupCoverage.swift
 run live-transcript-test   Blitz/Features/LiveTranscript/Model/*.swift \
+                           Blitz/Features/Dictation/Model/DictationAudioChunks.swift \
+                           Blitz/Features/SpeechModels/Model/SpeechModel.swift \
+                           Blitz/Features/SpeechModels/Model/SpeechModelWire.swift \
                            Blitz/Features/Settings/AppSettingsKey.swift \
                            Blitz/Features/Settings/Model/SettingsFileKey.swift \
                            Blitz/Features/Backup/Model/SettingsBackupCoverage.swift
@@ -690,6 +693,12 @@ run slow -O raycast-test   Blitz/Features/Backup/Model/RaycastImportError.swift 
                            Blitz/Features/Backup/Service/RaycastDecoder.swift \
                            Blitz/Features/Backup/Service/Scrypt.swift \
                            Blitz/Platform/Compression/Zlib.swift
+run speech-models-test     Blitz/Features/SpeechModels/Model/*.swift \
+                           Blitz/Features/SpeechModels/Service/*.swift \
+                           Blitz/Features/Dictation/Model/DictationAudioChunks.swift \
+                           Blitz/Platform/PipeFraming.swift \
+                           Blitz/Platform/ProcessExit.swift \
+                           Blitz/Platform/AppPaths.swift
 run settings-backup-test   Blitz/Features/Settings/AppSettingsKey.swift \
                            Blitz/Features/Backup/Model/SettingsBackupCoverage.swift \
                            Blitz/Features/Emoji/Model/EmojiKeywords.swift

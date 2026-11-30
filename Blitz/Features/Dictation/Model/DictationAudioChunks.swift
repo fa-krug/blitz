@@ -79,6 +79,31 @@ enum DictationAudioChunks {
         return tail / Float(count) <= peak * 0.05
     }
 
+    /// Windows a model can take whole, each ending at the quietest 200 ms of its last three seconds.
+    static func ranges(in samples: [Float], maximum: Int) -> [Range<Int>] {
+        precondition(maximum > 0)
+        var ranges: [Range<Int>] = []
+        var start = 0
+        while start < samples.count {
+            var end = min(start + maximum, samples.count)
+            if end < samples.count, end - start >= window {
+                var quietest: Float = .infinity
+                var offset = max(start, end - searchSpan)
+                while offset + window <= end {
+                    let candidate = energy(samples, at: offset)
+                    if candidate <= quietest {
+                        quietest = candidate
+                        end = offset + window / 2
+                    }
+                    offset += step
+                }
+            }
+            ranges.append(start..<end)
+            start = end
+        }
+        return ranges
+    }
+
     private static func energy(_ samples: [Float], at offset: Int) -> Float {
         samples[offset..<(offset + window)].reduce(Float.zero) { $0 + $1 * $1 }
     }

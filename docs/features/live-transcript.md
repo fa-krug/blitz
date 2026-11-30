@@ -1,24 +1,36 @@
 # Live Transcript
 
 Live Transcript is off by default. **Start Live Transcript** records the microphone and everything
-else the Mac plays, transcribes each on this Mac with its own `SpeechAnalyzer` and
-`SpeechTranscriber`, and shows the two as one running transcript — **You** and **System** — in a
-floating panel that never takes the keyboard from the call it sits over. **Stop Live Transcript**
-finalizes the text and leaves it in the panel to copy or save as Markdown. Nothing is written
-anywhere unless the user saves it. With AI on, a model can tidy the text as it goes or on request
-([AI cleanup](#ai-cleanup)).
+else the Mac plays, transcribes each on this Mac — with its own `SpeechAnalyzer` and
+`SpeechTranscriber`, or with a downloaded model ([A downloaded model](#a-downloaded-model)) — and
+shows the two as one running transcript in a floating panel that never takes the keyboard from
+the call it sits over. The microphone is **You**; the system audio is split by voice into
+**Speaker 1**, **Speaker 2** and so on ([Participants](#participants)), falling back to **System**
+where no voice can be told. **Stop Live Transcript** finalizes the text and leaves it in the panel
+to copy or save as Markdown. Nothing is written anywhere unless the user saves it. With AI on, a
+model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
 
 `Features/LiveTranscript/` holds:
 
 | File | Role |
 | --- | --- |
-| `Model/LiveTranscript.swift` | `TranscriptSpeaker` and `LiveTranscript`: the merge of two speakers' results, cleanups and their renditions, the plain-text and Markdown exports, the file name |
+| `Model/LiveTranscript.swift` | `TranscriptSource`, `TranscriptSpeaker` and `LiveTranscript`: the merge of both sources' results, participant labels, cleanups and their renditions, the plain-text and Markdown exports, the file name |
+| `Model/TranscriberEvent.swift` | `TranscriberEvent`: one result of a source, volatile or final, with its words' times |
+| `Model/TranscriptChunker.swift` | `TranscriptChunker`: where a downloaded model's audio is cut into finals, the silence gate, when a preview is due, and a reply on the source's clock |
+| `Model/TranscriptEcho.swift` | Whether a microphone line is only the speakers overheard |
+| `Model/VoiceFeatures.swift` | `VoiceFeatureExtractor`: 16 kHz audio to mel-cepstral frames through Accelerate |
+| `Model/SpeakerClustering.swift` | `VoiceStats`, `VoiceWindow`, `VoiceWindowBuilder` and `SpeakerClusterer`: windows of frames clustered online into voices |
+| `Model/SpeakerTimeline.swift` | `TranscriptWord` and `SpeakerTimeline`: who spoke in each window, and a final's split into its speakers |
 | `Model/TranscriptCleanupPlanner.swift` | Which run of finals is ready to clean next, and which is too short to send |
 | `Model/TranscriptCleanupPrompt.swift` | The model's instructions, the message and its context, and how a reply is read |
 | `Service/TranscriptCleanupRunner.swift` | One passage through the model, returning the cleaned text or nil |
-| `Service/MicrophoneStream.swift` | The default input through `AVAudioEngine` voice processing, delivered as mono buffers |
+| `Service/MicrophoneStream.swift` | The default input through `AVAudioEngine`, raw, in its own format |
 | `Service/SystemAudioStream.swift` | A private Core Audio process tap of every process but Blitz, read through a private aggregate device |
-| `Service/StreamingTranscriber.swift` | One source's long-lived `SpeechAnalyzer`: buffers in, volatile and final `Event`s out |
+| `Service/LiveTranscriber.swift` | `LiveTranscriber`, the surface both engines share: start, append, events, finish, cancel |
+| `Service/StreamingTranscriber.swift` | One source's long-lived `SpeechAnalyzer`: buffers in, volatile and final events with word times out |
+| `Service/SpeechModelTranscriber.swift` | One source on a downloaded model: audio cut by `TranscriptChunker`, one request at a time through `SpeechModelManager` |
+| `Service/SpeakerDiarizer.swift` | System audio in, off-main feature extraction and clustering, the `SpeakerTimeline` out |
+| `Service/AudioResampler.swift` | `AudioResampler`, one stream's conversion, and `CapturedBuffer`, a buffer copied off a capture thread |
 | `UI/LiveTranscriptCoordinator.swift` | The consent gate, the session's phases and token, the cleanup worker, Copy, Save and Close |
 | `UI/LiveTranscriptWindowController.swift` | Shows, hides and sizes the panel; seats its traffic lights |
 | `UI/LiveTranscriptPanel.swift` | The nonactivating `NSPanel`, its key rule and its Escape, ⌘S and ⌘W |
@@ -50,13 +62,18 @@ anywhere unless the user saves it. With AI on, a model can tidy the text as it g
   from what was last copied or saved. Turning the feature off and quitting discard silently.
 - **Audio never leaves memory.** Buffers are copied into an in-process stream and dropped once their
   analyzer has read them; nothing is written to disk or sent anywhere, and the speech model runs on
-  device. The only file is the one the user picks in the save panel.
+  device. A downloaded model gets each passage over a pipe to its own helper process, and the open
+  audio is held only until it is cut. The only file is the one the user picks in the save panel.
 - **System audio is everything but Blitz, and its grant is unreadable.** The tap excludes Blitz's own
   process, so nothing Blitz plays lands in the transcript. No public API reports System Audio
   Recording, so a denial is not an error: the System side stays silent and only You is transcribed.
 - **The language is Dictation's.** The session resolves `dictationLanguage` through
   `DictationTranscriber.locale(choice:)` and fetches a missing model through the same
-  `installation(for:)`, so the two features share one model and one reservation.
+  `installation(for:)`, so the two features share one model and one reservation. A downloaded
+  model takes the choice as it stands when Apple has no model for it.
+- **The engine is read once per session.** `liveTranscriptEngine` is read as Start begins, so
+  changing it mid-recording applies to the next one. A downloaded model that is not installed
+  stops Start before anything records, and the last transcript stays as it was.
 - **Cleanup sends text, never audio, and never rewrites what was heard.** Only a passage and the
   cleaned lines before it go to the model; segments stay raw, and a cleanup sits beside them.
 - **Cleanup needs AI on.** It runs on `AISettingsStore.liveTranscriptCleanupRoute` through
@@ -67,26 +84,32 @@ anywhere unless the user saves it. With AI on, a model can tidy the text as it g
   names an external destination. `liveTranscriptAutoCleanup` is mirrored, and is
   `liveTranscript.autoCleanup` in the file: it grants nothing, acting only on a recording the switch
   already allowed and only while AI is on.
-- **`Model/` imports Foundation only**, and takes the time zone as a parameter, so
+- **Blitz never turns on voice processing.** A second voice-processing client on the Mac silences
+  the microphone for the call app's own, so the far side stops hearing the user. The microphone is
+  read raw, and echo is handled in text ([Echo](#echo)).
+- **Diarization runs on this Mac, from audio in memory.** It sees only the system tap, never the
+  microphone, keeps no audio beyond the frames of the window it is reading, and sends nothing
+  anywhere.
+- **`Model/` imports Foundation and Accelerate only**, and takes the time zone as a parameter, so
   `live-transcript-test` compiles it as shipped.
 
 ## Capture
 
 **The microphone** is `MicrophoneStream`: the system's default input (not Dictation's chosen
-microphone) through `AVAudioEngine` with `setVoiceProcessingEnabled(true)`, so the speakers it
-overhears are cancelled instead of transcribed twice. Ducking of other audio is set to its minimum,
-with advanced ducking off, so the call stays audible. Voice processing widens the input to several
-channels and only the first carries the voice, so the tap copies that one into a mono buffer. The
-tap block is built in a `nonisolated` function: a closure formed on the main actor traps when the
-audio thread calls it. Echo cancellation that will not turn on is a failure, not a fallback.
+microphone) through `AVAudioEngine`, tapped in the input's own format and handed on as it comes;
+the transcriber's converter downmixes a multichannel interface. Voice processing stays off: call
+apps run their own, and a second client on the device mutes the call's microphone, so the other side
+would hear nothing. The tap block is built in a `nonisolated` function: a closure formed on the main
+actor traps when the audio thread calls it.
 
 **System audio** is `SystemAudioStream`: a `CATapDescription` of a stereo global tap that excludes
 Blitz's process and leaves it audible, inside an aggregate device clocked by the default output
 device, with the tap auto-started and drift-compensated; both are private, so no other app sees them.
 The IO block runs on a dispatch queue of its own rather than the real-time IO thread, copies the tap's
 streams — the trailing buffers of the input list, after any of the output device's own inputs — and
-hands them on in the tap's format. Making and tearing down run on detached tasks; teardown goes in
-reverse (stop, IOProc, aggregate, tap) because each is in use by the one after it. `stop()` during
+hands them on in the tap's format, to the System transcriber and to the diarizer alike. Making and
+tearing down run on detached tasks; teardown goes in reverse (stop, IOProc, aggregate, tap) because
+each is in use by the one after it. `stop()` during
 `start()` throws `CancellationError` and closes what was opened. The first start is what raises the
 System Audio Recording prompt.
 
@@ -95,7 +118,9 @@ System Audio Recording prompt.
 Each source gets a `StreamingTranscriber`: a `SpeechTranscriber` with volatile results and audio time
 ranges, under a `SpeechAnalyzer` at `.userInitiated` with a lingering model. `start(locale:)` installs
 a missing model, picks `bestAvailableAudioFormat`, starts the analyzer on an input stream and a
-detached reader that turns each result into an `Event` (text, start, end, final).
+detached reader that turns each result into an `Event` (text, start, end, final, and its words). A
+word is a run of the result's text with an `audioTimeRange`; a run without one, such as a space,
+joins the word before it.
 
 `append(_:)` is `nonisolated` and safe on a real-time thread: it copies the buffer and yields it,
 never converting there. A detached feeding task converts off the capture threads, keeping one
@@ -106,47 +131,147 @@ than end of stream, so the resampler keeps its tail for the next buffer.
 `finish()` closes the input, runs `finalizeAndFinishThroughEndOfInput()` and waits for the last
 finals; `cancel()` drops whatever is queued.
 
+The coordinator holds each source as `any LiveTranscriber`, so everything downstream — the
+diarizer, the echo check, cleanup — reads the same `TranscriberEvent`s from either engine.
+
+### A downloaded model
+
+With **Speech model** set to a Parakeet or Qwen model ([speech-models.md](speech-models.md)), each
+source gets a `SpeechModelTranscriber`. These models take a whole passage and answer once, with no
+streaming and no partial results, so the transcriber makes its own finals and previews:
+
+- **Audio.** `append(_:)` copies like the Apple one; a detached task resamples to 16 kHz mono
+  Float32 through `AudioResampler` and hands it to a `TranscriptChunker`, which holds only the
+  **open** audio — what no final has covered — and drops each stretch once it is cut.
+- **Finals.** Every 250 ms of new audio the chunker looks for a cut: once the open audio is 2 s or
+  longer and ends in a pause (`DictationAudioChunks.endsInPause`), or forcibly at 12 s, at the
+  quietest moment of its last 3 s (`liveCut`). 12 s keeps a final one Parakeet window (15 s) and
+  bounds how late it arrives. Each cut is sent from its first to its last window above −50 dBFS,
+  padded by 0.3 s; one with none is **silence** and never reaches the model, so a quiet tap costs
+  nothing, and a silent open stretch is dropped once it reaches 2 s.
+- **Previews.** Every 1.5 s, once at least 1 s is open and not silent, the open stretch is offered
+  as a preview and its reply shown as the source's volatile. A source has **at most one request
+  out**; finals go first, a preview is only started with no cut waiting, only the newest offer is
+  kept, and a cut drops it. A preview reply is discarded when a cut arrived while it was out, and a
+  final or silence with no text clears a preview still showing. **Qwen gets no previews**: it takes
+  seconds per passage, and a preview would only hold up the next final.
+- **Events.** A reply is trimmed, a blank one dropped, and its word times shifted by the chunk's
+  start onto the source's clock; the event spans its words, or the chunk when there are none.
+  Finals arrive in time order, one after another.
+- **Qwen's language.** The hint is passed only when the user picked a language in Settings, read
+  once per session; with **System** Qwen detects the language itself, since a system-default hint
+  would hurt speech that mixes languages. Parakeet takes no hint.
+- **Failures.** A failed final ends the stream, which finishes the recording and reports it in the
+  HUD; a failed preview is ignored, since its audio comes back as a final. `finish()` sends the
+  open audio as a last final and waits for every reply; `cancel()` drops what is queued and ignores
+  any reply still out, which it never cancels, because cancelling a request restarts that model's
+  helper.
+
+Both sources share the model's queue in `SpeechModelManager` when they use the same model, so at
+most two requests wait in it. **Qwen does not time its words**, so a system final from Qwen goes
+to one voice by its middle: voices split per passage rather than per word, and the pause cuts tend
+to fall at a change of speaker.
+
 ### Starting, and the clock
 
-`begin` runs in order: the unkept-text question, the microphone check, the locale, then both
-transcribers. A model that is not installed shows the HUD's progress pill, whose cancel discards the
-session. **Both models are ready before any audio flows**, so neither source queues a backlog behind
-a download. Then the microphone starts and its moment is `startedAt`; then the tap.
+`begin` runs in order: the engine, the unkept-text question, the microphone check, the locale, then
+both transcribers. A downloaded model that is not installed stops here with **Download … in
+Settings › Live Transcript first** in the HUD and records nothing. The diarizer starts once both
+models are ready, before the audio. An Apple model that is not installed shows the HUD's progress
+pill, whose cancel discards the session; a downloaded model never shows it, since it is on disk
+already and its helper loads on the first request. **Both models are ready before any audio
+flows**, so neither source queues a backlog behind a download. Then the microphone starts and its
+moment is `startedAt`; then the tap.
 
-Each analyzer counts from its own first buffer. The microphone's clock is the session's, so its
+Each transcriber counts from its own first buffer. The microphone's clock is the session's, so its
 offset is zero; the tap starts a moment later, so its events are shifted by the time from
 `startedAt` to `SystemAudioStream.start()` returning. Every timestamp in the transcript is therefore
 an offset from `startedAt`.
+
+The diarizer counts from its own first buffer too — the tap's — so its windows share the System
+transcriber's clock and take the same offset.
 
 A transcriber stream that fails mid-recording finishes the recording and reports the error in the
 HUD. A failure while starting discards the session and reports it, unless it was a cancellation.
 
 ## The transcript
 
-`LiveTranscript` is a list of segments, each a speaker, a start, text and whether it is final.
-`apply(text:start:isFinal:from:)`:
+`LiveTranscript` is a list of segments, each a speaker, a start, text and whether it is final. A
+speaker is `.you`, `.system` or `.participant(id)`, and its `source` is the capture it came from.
+`apply(_:isFinal:from:)` takes a result as **parts** — one per speaker, since a diarized final can
+hold several — and `apply(text:start:isFinal:from:)` is the one-part case:
 
-- removes that speaker's volatile segment, if any — **a speaker has at most one** — and the result
-  that replaces it keeps its `id`, so the view never rebuilds the row as words settle;
-- trims the text, and drops a blank result, so a blank volatile clears that speaker's volatile;
-- inserts after the last segment that starts at or before it, so the speakers interleave by start
-  time, a tie lands after the earlier arrival, and a volatile whose start moves is re-placed.
+- removes that source's volatile segment, if any — **a source has at most one** — and the result's
+  first part keeps its `id`, so the view never rebuilds the row as words settle;
+- trims each part's text, and drops a blank one, so a blank volatile clears that source's volatile;
+- inserts each part after the last segment that starts at or before it, so the speakers interleave
+  by start time, a tie lands after the earlier arrival, and a volatile whose start moves is
+  re-placed;
+- after a final, drops any microphone line near it that only echoes the system audio ([Echo](#echo)).
+
+`relabel(participant:as:)` turns one voice's segments into another's when the diarizer merges them.
+Participants are **numbered by first appearance** — `label(of:)` and each block's `label` and
+`participantNumber` — so the diarizer's own ids never show, and a merge renumbers the rest.
 
 `dropVolatile()` runs once both transcribers have finished, so a stopped transcript holds finals
 only. The exports group consecutive segments of one speaker into a block under its first start:
 
-- **Plain text** (Copy): one `[hh:mm:ss] Speaker: text` line per block; the hours keep growing past 99.
+- **Plain text** (Copy): one `[hh:mm:ss] Label: text` line per block; the hours keep growing past 99.
 - **Markdown** (Save): `# Transcript`, the start as `yyyy-MM-dd HH:mm` and the length as `mm:ss`
-  (`h:mm:ss` from an hour), then `**Speaker** · hh:mm:ss` and the block's text for each block.
+  (`h:mm:ss` from an hour), then `**Label** · hh:mm:ss` and the block's text for each block.
 - **File name**: `Transcript yyyy-MM-dd HH-mm.md`, with no colon or slash.
 
 Dates use `en_US_POSIX` and the Gregorian calendar in the given time zone, so both exports are
 deterministic.
 
+### Echo
+
+With the microphone raw, a call on speakers reaches it twice: through the speakers and through the
+tap. `TranscriptEcho.isEcho` decides in text whether a final You line is only that, against the
+system finals that start from 15 s before it to 4 s after:
+
+- a line of four words or more is an echo when 60% of its word **pairs** appear among theirs, so a
+  reply that reuses the question's words ("can you hear me" — "yes I can hear you") stays;
+- a line of up to three words is an echo only as an exact phrase inside a system line starting
+  within 3 s, since "yes" and "okay" are said by both sides.
+
+Words are lowercased letters and digits. The check runs after every final from either source, so
+the order the two transcribers deliver in does not matter, and a cleaned line is never dropped.
+
+## Participants
+
+The tap mixes every remote voice into one stream, and macOS has no diarization API, so
+`SpeakerDiarizer` tells the voices apart itself, on the tap's audio only.
+
+- **Features.** A detached task resamples to 16 kHz mono through `AudioResampler` and
+  `VoiceFeatureExtractor` cuts 25 ms Hamming frames every 10 ms, pre-emphasized, into 40 mel bands
+  from 80 Hz to 7.6 kHz through `vDSP.DiscreteFourierTransform`, and keeps cepstral coefficients
+  c1–c19 with each frame's level. c0 is loudness, not voice.
+- **Windows.** `VoiceWindowBuilder` takes 1.5 s of frames every 0.5 s and keeps the frames within
+  20 dB of the window's loudest and above −65 dBFS. Under half a second of such speech the window has
+  no voice; otherwise its frames become a `VoiceStats`, a diagonal Gaussian.
+- **Clustering.** `SpeakerClusterer` compares a window with each voice by symmetric KL divergence per
+  dimension. Below 0.45 it joins the nearest voice. Above, it waits as a candidate, since one window
+  may straddle a change of speaker: a second far window close to it opens a new voice for both,
+  otherwise the candidate joins its nearest. Two voices that drift within 0.12 of each other merge,
+  the younger into the older, and a voice remembers about 30 s of frames so it can adapt. At most
+  eight voices. The thresholds were tuned on synthesized speech, plain and narrowband.
+- **Timeline.** Each window's voice lands in `SpeakerTimeline` on the main actor, which knows how far
+  every window is settled and which voice spoke last.
+
+A **system final** waits — up to 3 s, in case the audio stopped — until the windows 1.5 s past its
+end are settled, then `parts(of:text:start:end:offset:)` gives each word the voice of the nearest
+window centre within 1 s of its middle. A word with none takes its neighbour's, consecutive words of
+one voice form a turn, and a turn under 0.8 s folds into its longer neighbour, so window blur at a
+change of speaker never makes a one-word turn. A result with no word times takes the voice at its
+middle; with no voice anywhere, the words are **System**. A **volatile** takes the latest voice, so
+words in progress sit under the speaker already talking. A merge relabels the transcript at once.
+
 ## Phases and the window
 
 `Phase` is `idle → starting → recording → stopping → stopped`. Stop while starting discards; Stop
-while recording finishes: both sources stop, both transcribers finish together, volatiles drop, and
+while recording finishes: both sources stop, both transcribers and the diarizer finish together, so
+every final waiting on its voices is split, volatiles drop, and
 the panel stays up as **Stopped** with the final text and a frozen clock. Close — the red button,
 ⌘W or Escape — finishes a running recording first, then asks if the text is unkept, then discards.
 
@@ -253,16 +378,24 @@ Either rendition counts as kept for the close and start questions, since both ca
 
 ## Testing
 
-`live-transcript-test` compiles `Model/` with `AppSettingsKey`, `SettingsFileKey` and
-`SettingsBackupCoverage`. It covers volatile replacement and identity, finals, blank results,
-interleaving and ties, a moving volatile, emptiness, both exports and the file name in two time
+`live-transcript-test` compiles `Model/` with `DictationAudioChunks`, `SpeechModel`,
+`SpeechModelWire`, `AppSettingsKey`, `SettingsFileKey` and `SettingsBackupCoverage`. It covers
+volatile replacement and identity, finals, blank results, interleaving and ties, a moving volatile,
+emptiness, multi-part finals, relabelling and participant numbering, echoes in either order and
+short lines, the extractor on tones and silence, windows, clustering and its candidate rule, the
+timeline's settling, merging and splitting of a final, both exports and the file name in two time
 zones, cleanups and both renditions, the planner's readiness, chunking and keeping, the prompt's
-context and reply parsing, and that the consent key stays out of backups and the settings file. `settings-backup-test`
-and `settings-file-test` pin the key out of both too.
+context and reply parsing, the chunker's silence gate and voiced span, its pause, forced and silent
+cuts, a monologue's contiguous finals and dropped audio, the preview cadence and its absence for
+Qwen and before a cut, a reply moved onto the source clock, and that the consent key stays out of
+backups and the settings file. `settings-backup-test` and `settings-file-test` pin the key out of
+both too.
 
 Manual, since nothing here can speak or play into the Mac — see
 [testing.md](../testing.md#live-transcript): enabling (dialog, microphone grant and denial), a call
-with headphones and with speakers (echo cancellation keeps the far side out of You), System Audio
-Recording granted and denied, a language whose model is not downloaded, focus staying in the call
-app until the panel is clicked, Stop, Copy into clipboard history, Save, the close and start
-questions, turning the feature off mid-recording, and quitting mid-recording.
+with headphones and with speakers (the far side stays out of You, and the call still hears the
+user), a call with several remote participants, System Audio Recording granted and denied, a
+language whose model is not downloaded, a downloaded speech model installed and not, Parakeet's
+previews and Qwen's whole passages, focus staying in the call app until the panel is clicked, Stop,
+Copy into clipboard history, Save, the close and start questions, turning the feature off
+mid-recording, and quitting mid-recording.

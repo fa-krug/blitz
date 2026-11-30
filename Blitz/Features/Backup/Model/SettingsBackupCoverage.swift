@@ -75,8 +75,10 @@ enum SettingsBackupCoverage {
         "dictationLanguage": .dictationLanguage,
         "dictationDestination": .dictationDestination,
         "dictationPlaysSounds": .dictationPlaysSounds,
+        "dictationEngine": .dictationEngine,
         "dictationLiveInsertion": .dictationLiveInsertion,
         "dictationAdaptsCapitalization": .dictationAdaptsCapitalization,
+        "liveTranscriptEngine": .liveTranscriptEngine,
         "liveTranscriptAutoCleanup": .liveTranscriptAutoCleanup
     ]
 

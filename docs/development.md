@@ -60,9 +60,11 @@ Toolchain at build time — is not tagged yet. Move to the next tagged release o
 product.
 Why it is allowed at all is in [standards.md](standards.md#posture).
 
-The app target builds and embeds `ClipboardTextHelper` under `Contents/Helpers`, signing it on copy.
-Build the app scheme to include it; copying only the main executable omits OCR support. The helper's
-executable name stays fixed even when release builds override the app's product name for a channel.
+The app target builds and embeds `ClipboardTextHelper` and `SpeechModelHelper` under
+`Contents/Helpers`, signing them on copy. Build the app scheme to include them; copying only the main
+executable omits OCR and the downloaded speech models. The helpers' executable names stay fixed even
+when release builds override the app's product name for a channel. `SpeechModelHelper` is built `-O`
+in Debug too, since its decoding loop is unusably slow unoptimized.
 
 ### The dev channel
 

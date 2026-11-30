@@ -28,8 +28,8 @@ enum TranscriptCleanupPrompt {
     static let maxOutputTokens = 1_024
 
     /// Labelled delimiters keep a short passage from reading as part of the context above it.
-    static func message(passage: String, speaker: TranscriptSpeaker, context: String?) -> String {
-        let body = "Passage (\(speaker.label)):\n\(passage)"
+    static func message(passage: String, speaker: String, context: String?) -> String {
+        let body = "Passage (\(speaker)):\n\(passage)"
         guard let context else { return body }
         return "Earlier in the conversation (reference only):\n\(context)\n\n\(body)"
     }
@@ -39,7 +39,7 @@ enum TranscriptCleanupPrompt {
         before segmentIDs: [UUID], in transcript: LiveTranscript, limit: Int = 600
     ) -> String? {
         guard let first = segmentIDs.first else { return nil }
-        var lines: [(speaker: TranscriptSpeaker, text: String)] = []
+        var lines: [(speaker: String, text: String)] = []
         blocks: for block in transcript.blocks(.cleaned) {
             var texts: [String] = []
             var reachedChunk = false
@@ -50,13 +50,13 @@ enum TranscriptCleanupPrompt {
                 }
                 if piece.kind != .volatile { texts.append(piece.text) }
             }
-            if !texts.isEmpty { lines.append((block.speaker, texts.joined(separator: " "))) }
+            if !texts.isEmpty { lines.append((block.label, texts.joined(separator: " "))) }
             if reachedChunk { break blocks }
         }
         var kept: [String] = []
         var budget = limit
         for line in lines.reversed() {
-            let label = "\(line.speaker.label): "
+            let label = "\(line.speaker): "
             let separator = kept.isEmpty ? 0 : 1
             let whole = label + line.text
             if whole.count + separator <= budget {
@@ -115,7 +115,7 @@ enum TranscriptCleanupPrompt {
             ^ (?: (?: cleaned | corrected | edited ) (?: [\s-] up )?
                   (?: \s+ (?: passage | text | transcript | version ) )?
                 | passage | transcript )
-            (?: \s* \( (?: you | system ) \) )? \s* : \s*
+            (?: \s* \( (?: you | system | speaker \s+ \d+ ) \) )? \s* : \s*
             /#.ignoresCase()
         guard let match = text.prefixMatch(of: label), original.prefixMatch(of: label) == nil
         else { return text }

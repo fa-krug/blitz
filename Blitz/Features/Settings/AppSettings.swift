@@ -525,6 +525,10 @@ final class AppSettings {
         didSet { defaults.set(dictationPlaysSounds, forKey: Key.dictationPlaysSounds.rawValue) }
     }
 
+    var dictationEngine: SpeechEngine {
+        didSet { defaults.set(dictationEngine.rawValue, forKey: Key.dictationEngine.rawValue) }
+    }
+
     var dictationLiveInsertion: Bool {
         didSet { defaults.set(dictationLiveInsertion, forKey: Key.dictationLiveInsertion.rawValue) }
     }
@@ -539,6 +543,10 @@ final class AppSettings {
     /// Doubles as microphone and system-audio consent, so only Live Transcript may write it.
     var liveTranscriptEnabled: Bool {
         didSet { defaults.set(liveTranscriptEnabled, forKey: Key.liveTranscriptEnabled.rawValue) }
+    }
+
+    var liveTranscriptEngine: SpeechEngine {
+        didSet { defaults.set(liveTranscriptEngine.rawValue, forKey: Key.liveTranscriptEngine.rawValue) }
     }
 
     var liveTranscriptAutoCleanup: Bool {
@@ -873,11 +881,16 @@ final class AppSettings {
         dictationPlaysSounds =
             defaults.object(forKey: Key.dictationPlaysSounds.rawValue) == nil
             || defaults.bool(forKey: Key.dictationPlaysSounds.rawValue)
+        dictationEngine =
+            defaults.string(forKey: Key.dictationEngine.rawValue).flatMap(SpeechEngine.init) ?? .apple
         dictationLiveInsertion = defaults.bool(forKey: Key.dictationLiveInsertion.rawValue)
         dictationAdaptsCapitalization =
             defaults.object(forKey: Key.dictationAdaptsCapitalization.rawValue) == nil
             || defaults.bool(forKey: Key.dictationAdaptsCapitalization.rawValue)
         liveTranscriptEnabled = defaults.bool(forKey: Key.liveTranscriptEnabled.rawValue)
+        liveTranscriptEngine =
+            defaults.string(forKey: Key.liveTranscriptEngine.rawValue).flatMap(SpeechEngine.init)
+            ?? .apple
         liveTranscriptAutoCleanup = defaults.bool(forKey: Key.liveTranscriptAutoCleanup.rawValue)
         calendarShowInLauncher =
             defaults.object(forKey: Key.calendarShowInLauncher.rawValue) == nil

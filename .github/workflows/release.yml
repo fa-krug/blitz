@@ -79,11 +79,12 @@ jobs:
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             build
 
-      # A thin helper inside a universal app boots on Intel and silently loses clipboard OCR.
+      # A thin helper inside a universal app boots on Intel and silently loses OCR or speech models.
       - name: Assert both slices on the shipping binaries
         run: |
           APP="$RUNNER_TEMP/DerivedData/Build/Products/Release/Blitz.app"
-          for BIN in "$APP/Contents/MacOS/Blitz" "$APP/Contents/Helpers/ClipboardTextHelper"; do
+          for BIN in "$APP/Contents/MacOS/Blitz" "$APP/Contents/Helpers/ClipboardTextHelper" \
+              "$APP/Contents/Helpers/SpeechModelHelper"; do
             SLICES="$(lipo -archs "$BIN")"
             for A in arm64 x86_64; do
               case " $SLICES " in

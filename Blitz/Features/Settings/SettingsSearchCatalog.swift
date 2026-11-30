@@ -558,6 +558,9 @@ enum SettingsSearchCatalog {
             .dictationShortcut, "Play sounds",
             keywords: ["sound", "chime", "beep", "audio", "feedback"]),
         .init(
+            group: .dictationSpeechModel, "Speech model",
+            keywords: ["engine", "parakeet", "qwen", "whisper", "local model", "download", "apple"]),
+        .init(
             .dictationLanguage, "Language",
             keywords: ["locale", "speech model", "download", "on-device"]),
         .init(.dictationOutput, "Microphone", keywords: ["input", "headset", "device"]),
@@ -579,6 +582,9 @@ enum SettingsSearchCatalog {
         .init(
             .liveTranscriptLiveTranscript, "Enable Live Transcript",
             keywords: ["microphone", "system audio", "permission", "record"]),
+        .init(
+            group: .liveTranscriptSpeechModel, "Speech model",
+            keywords: ["engine", "parakeet", "qwen", "whisper", "local model", "download", "apple"]),
         .init(
             group: .liveTranscriptAICleanup, "AI Cleanup",
             keywords: ["ai", "llm", "model", "tidy", "punctuation", "reasoning effort"]),

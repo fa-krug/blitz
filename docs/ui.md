@@ -366,7 +366,8 @@ shows while the app sits inactive behind the panel. The status reads in `Typogra
 
 The transcript starts below the band through `contentMargins`, ignores the safe area and fades
 under it through `edgeDissolve()`. Each speaker's run is one block, `Spacing.xl` apart: the label
-in `sectionHeader` — `primaryAction` for You, `textSecondary` for System — beside its timestamp in
+in `sectionHeader` — `primaryAction` for You, `textSecondary` for System, and
+`transcriptParticipants` by participant number for each Speaker — beside its timestamp in
 `rowTrailing` `textTertiary`, then the text in `rowTitle` with `chatLine` spacing, settled words in
 `noteText` and volatile ones — and a chunk the model is still reading — in `textSecondary`, that
 block with a `rowTrailing` `progress` `Spinner` after its timestamp. Text is selectable. With

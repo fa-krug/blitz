@@ -14,6 +14,7 @@ final class LiveTranscriptCoordinator {
 
     private let settings: AppSettings
     private let appIndex: AppIndex
+    private let speechModels: SpeechModelManager
     /// Dialogs and the HUD, so both stay owned by `AppCore`.
     private unowned let core: AppCore
     @ObservationIgnored private lazy var window = LiveTranscriptWindowController(coordinator: self)
@@ -39,10 +40,11 @@ final class LiveTranscriptCoordinator {
     @ObservationIgnored private var token = UUID()
     /// What was last copied or saved, so closing asks only when something would be lost.
     @ObservationIgnored private var keptText: String?
-    @ObservationIgnored private var you: StreamingTranscriber?
-    @ObservationIgnored private var system: StreamingTranscriber?
+    @ObservationIgnored private var you: (any LiveTranscriber)?
+    @ObservationIgnored private var system: (any LiveTranscriber)?
     @ObservationIgnored private var microphone: MicrophoneStream?
     @ObservationIgnored private var systemAudio: SystemAudioStream?
+    @ObservationIgnored private var diarizer: SpeakerDiarizer?
     @ObservationIgnored private var readers: [Task<Void, Never>] = []
     @ObservationIgnored private var enableTask: Task<Void, Never>?
     @ObservationIgnored private var startTask: Task<Void, Never>?
@@ -54,12 +56,13 @@ final class LiveTranscriptCoordinator {
     @ObservationIgnored private var cleanupGeneration = UUID()
     /// Set by a session's first failure, which ends cleaning while recording for that session.
     @ObservationIgnored private var cleanupFailed = false
-    /// Recorded time of each speaker's latest result, which tells the planner a turn has paused.
-    @ObservationIgnored private var lastHeard: [TranscriptSpeaker: Duration] = [:]
+    /// Recorded time of each source's latest result, which tells the planner a turn has paused.
+    @ObservationIgnored private var lastHeard: [TranscriptSource: Duration] = [:]
 
-    init(settings: AppSettings, appIndex: AppIndex, core: AppCore) {
+    init(settings: AppSettings, appIndex: AppIndex, speechModels: SpeechModelManager, core: AppCore) {
         self.settings = settings
         self.appIndex = appIndex
+        self.speechModels = speechModels
         self.core = core
     }
 
@@ -98,8 +101,8 @@ final class LiveTranscriptCoordinator {
                     title: "Enable Live Transcript?",
                     message:
                         "Blitz records your microphone and system audio only while a live "
-                        + "transcript runs, and transcribes them on this Mac with Apple’s speech "
-                        + "model. Audio stays in memory, and nothing is saved unless you save it.",
+                        + "transcript runs, and transcribes them on this Mac. Audio stays in "
+                        + "memory, and nothing is saved unless you save it.",
                     symbol: "waveform.badge.mic", confirmTitle: "Continue", tone: .neutral,
                     confirmRole: .standard),
                 !Task.isCancelled
@@ -144,6 +147,14 @@ final class LiveTranscriptCoordinator {
     }
 
     private func begin(_ current: UUID) async {
+        // Read once, so a change mid-recording waits for the next session.
+        let engine = settings.liveTranscriptEngine
+        // Only a language picked in Settings: a system default would mislead mixed-language speech.
+        let languageHint = settings.dictationLanguage.flatMap { QwenLanguage(localeIdentifier: $0)?.rawValue }
+        if let model = engine.model, !speechModels.isReady(engine) {
+            core.showMessage("Download \(model.title) in Settings › Live Transcript first", tone: .danger)
+            return
+        }
         if hasUnkeptText {
             window.show()
             guard
@@ -155,7 +166,7 @@ final class LiveTranscriptCoordinator {
             else { return }
         }
         guard await microphoneGranted(), token == current else { return }
-        let locale = await DictationTranscriber.locale(choice: settings.dictationLanguage)
+        let locale = await Self.locale(choice: settings.dictationLanguage, engine: engine)
         guard token == current else { return }
         guard let locale else {
             core.showMessage("Live transcription doesn’t support this language.", tone: .danger)
@@ -164,7 +175,10 @@ final class LiveTranscriptCoordinator {
         resetSession()
         localeName = DictationLanguage.name(of: locale, in: .current)
         phase = .starting
-        let downloads = await DictationTranscriber.status(of: locale) != .installed
+        var downloads = false
+        if engine.model == nil {
+            downloads = await DictationTranscriber.status(of: locale) != .installed
+        }
         guard token == current else { return }
         if downloads {
             showsProgress = true
@@ -174,17 +188,27 @@ final class LiveTranscriptCoordinator {
                 discard()
             }
         }
-        let you = StreamingTranscriber()
-        let system = StreamingTranscriber()
+        let you = makeTranscriber(for: engine, hint: languageHint)
+        let system = makeTranscriber(for: engine, hint: languageHint)
+        let diarizer = SpeakerDiarizer()
         let microphone = MicrophoneStream { [you] in you.append($0) }
-        let systemAudio = SystemAudioStream { [system] in system.append($0) }
+        let systemAudio = SystemAudioStream { [system, diarizer] in
+            system.append($0)
+            diarizer.append($0)
+        }
         (self.you, self.system, self.microphone, self.systemAudio) = (you, system, microphone, systemAudio)
+        self.diarizer = diarizer
+        diarizer.onMerge = { [weak self] from, into in
+            guard let self, token == current else { return }
+            transcript.relabel(participant: from, as: into)
+        }
         do {
             // Both models are ready before any audio flows, so neither source queues a backlog.
             try await you.start(locale: locale)
             try await system.start(locale: locale)
             guard token == current else { return }
             hideProgress()
+            diarizer.start()
             try microphone.start()
             let began = Date()
             try await systemAudio.start()
@@ -193,8 +217,8 @@ final class LiveTranscriptCoordinator {
             let systemOffset = Duration.seconds(Date().timeIntervalSince(began))
             startedAt = began
             readers = [
-                read(you, as: .you, offset: .zero, token: current),
-                read(system, as: .system, offset: systemOffset, token: current)
+                read(you, from: .microphone, offset: .zero, token: current),
+                read(system, from: .system, offset: systemOffset, token: current)
             ]
             phase = .recording
             window.show()
@@ -206,6 +230,18 @@ final class LiveTranscriptCoordinator {
                 core.showMessage(error.localizedDescription, tone: .danger)
             }
         }
+    }
+
+    /// A downloaded model is not bound to Apple's languages, so it takes the choice as it stands.
+    private static func locale(choice: String?, engine: SpeechEngine) async -> Locale? {
+        if let locale = await DictationTranscriber.locale(choice: choice) { return locale }
+        guard engine.model != nil else { return nil }
+        return Locale(identifier: choice ?? Locale.preferredLanguages.first ?? "")
+    }
+
+    private func makeTranscriber(for engine: SpeechEngine, hint: String?) -> any LiveTranscriber {
+        guard let model = engine.model else { return StreamingTranscriber() }
+        return SpeechModelTranscriber(model: model, language: hint, models: speechModels)
     }
 
     /// Asked for only if Dictation never did; a refusal points at System Settings.
@@ -226,23 +262,44 @@ final class LiveTranscriptCoordinator {
     }
 
     private func read(
-        _ transcriber: StreamingTranscriber, as speaker: TranscriptSpeaker, offset: Duration,
+        _ transcriber: any LiveTranscriber, from source: TranscriptSource, offset: Duration,
         token current: UUID
     ) -> Task<Void, Never> {
         Task { [weak self] in
             do {
                 for try await event in transcriber.events {
                     guard let self, token == current else { return }
-                    lastHeard[speaker] = elapsed(at: Date()) ?? .zero
-                    transcript.apply(
-                        text: event.text, start: event.start + offset, isFinal: event.isFinal,
-                        from: speaker)
+                    lastHeard[source] = elapsed(at: Date()) ?? .zero
+                    let parts = await parts(of: event, from: source, offset: offset)
+                    guard token == current else { return }
+                    transcript.apply(parts, isFinal: event.isFinal, from: source)
                 }
             } catch {
                 guard let self, token == current, phase == .recording else { return }
                 finishRecording()
                 core.showMessage(error.localizedDescription, tone: .danger)
             }
+        }
+    }
+
+    /// A system final waits for its voices; words still settling take whoever spoke last.
+    private func parts(
+        of event: TranscriberEvent, from source: TranscriptSource, offset: Duration
+    ) async -> [LiveTranscript.Part] {
+        let start = event.start + offset
+        switch source {
+        case .microphone:
+            return [LiveTranscript.Part(speaker: .you, start: start, text: event.text)]
+        case .system:
+            guard let diarizer else {
+                return [LiveTranscript.Part(speaker: .system, start: start, text: event.text)]
+            }
+            guard event.isFinal else {
+                return [
+                    LiveTranscript.Part(speaker: diarizer.currentSpeaker, start: start, text: event.text)
+                ]
+            }
+            return await diarizer.parts(of: event, offset: offset)
         }
     }
 
@@ -262,14 +319,15 @@ final class LiveTranscriptCoordinator {
         phase = .stopping
         let current = token
         let (you, system, microphone, systemAudio) = (you, system, microphone, systemAudio)
-        let readers = readers
+        let (diarizer, readers) = (diarizer, readers)
         stopTask = Task { [weak self] in
             microphone?.stop()
             await systemAudio?.stop()
             if let you, let system {
                 async let youFinished: Void = you.finish()
                 async let systemFinished: Void = system.finish()
-                _ = await (youFinished, systemFinished)
+                async let voicesFinished: Void? = diarizer?.finish()
+                _ = await (youFinished, systemFinished, voicesFinished)
             }
             for reader in readers { await reader.value }
             guard let self, token == current else { return }
@@ -387,13 +445,14 @@ final class LiveTranscriptCoordinator {
             guard let first = ids.first,
                 let speaker = transcript.segments.first(where: { $0.id == first })?.speaker
             else { return false }
+            let label = transcript.label(of: speaker)
             let raw = rawText(of: ids)
             cleaningIDs = Set(ids)
             let context = TranscriptCleanupPrompt.context(before: ids, in: transcript)
             do {
                 let provider = try core.liveTranscriptCleanupProvider()
                 let cleaned = try await TranscriptCleanupRunner.clean(
-                    passage: raw, speaker: speaker, context: context, using: provider)
+                    passage: raw, speaker: label, context: context, using: provider)
                 guard isCurrentCleanup(session, generation) else { return false }
                 cleaningIDs = []
                 // An unusable reply stores the raw text, so the chunk is not asked for again.
@@ -503,6 +562,7 @@ final class LiveTranscriptCoordinator {
         microphone?.stop()
         you?.cancel()
         system?.cancel()
+        diarizer?.cancel()
         if let systemAudio { Task { await systemAudio.stop() } }
         releaseSession()
         hideProgress()
@@ -528,6 +588,7 @@ final class LiveTranscriptCoordinator {
         system = nil
         microphone = nil
         systemAudio = nil
+        diarizer = nil
         readers = []
     }
 

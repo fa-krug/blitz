@@ -1,22 +1,31 @@
 import Foundation
 
-enum TranscriptSpeaker: String, Sendable, CaseIterable {
-    case you
+/// Which capture a result came from; each source has at most one volatile segment.
+enum TranscriptSource: Sendable {
+    case microphone
     case system
+}
 
-    var label: String {
+enum TranscriptSpeaker: Hashable, Sendable {
+    case you
+    /// The other side while its voices are not told apart.
+    case system
+    /// One voice of the other side, numbered by the diarizer; the label renumbers by appearance.
+    case participant(Int)
+
+    var source: TranscriptSource {
         switch self {
-        case .you: "You"
-        case .system: "System"
+        case .you: .microphone
+        case .system, .participant: .system
         }
     }
 }
 
-/// Two speakers' results interleaved by start time; each speaker has at most one volatile segment.
+/// Both sources' results interleaved by start time, with the other side split into voices.
 struct LiveTranscript: Sendable, Equatable {
     struct Segment: Sendable, Equatable, Identifiable {
         let id: UUID
-        let speaker: TranscriptSpeaker
+        var speaker: TranscriptSpeaker
         var start: Duration
         var text: String
         var isFinal: Bool
@@ -33,10 +42,20 @@ struct LiveTranscript: Sendable, Equatable {
         case original
     }
 
+    /// One speaker's words in a result, which a diarized final can hold several of.
+    struct Part: Sendable, Equatable {
+        let speaker: TranscriptSpeaker
+        let start: Duration
+        let text: String
+    }
+
     /// Consecutive segments of one speaker, as the view and both exports show them.
     struct Block: Sendable, Identifiable {
         let id: UUID
         let speaker: TranscriptSpeaker
+        let label: String
+        /// From 1 in the order participants first speak, which also picks their colour.
+        let participantNumber: Int?
         let start: Duration
         fileprivate(set) var pieces: [Piece]
 
@@ -68,16 +87,39 @@ struct LiveTranscript: Sendable, Equatable {
     mutating func apply(
         text: String, start: Duration, isFinal: Bool, from speaker: TranscriptSpeaker
     ) {
-        let volatileIndex = segments.firstIndex { $0.speaker == speaker && !$0.isFinal }
+        apply([Part(speaker: speaker, start: start, text: text)], isFinal: isFinal, from: speaker.source)
+    }
+
+    /// Replaces the source's volatile; a microphone final that only echoes the speakers is dropped.
+    mutating func apply(_ parts: [Part], isFinal: Bool, from source: TranscriptSource) {
+        let volatileIndex = segments.firstIndex { $0.speaker.source == source && !$0.isFinal }
         // The finished utterance keeps its volatile's id, so a view does not re-create the row.
-        let id = volatileIndex.map { segments[$0].id } ?? UUID()
+        var reusedID = volatileIndex.map { segments[$0].id }
         if let volatileIndex { segments.remove(at: volatileIndex) }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let segment = Segment(id: id, speaker: speaker, start: start, text: trimmed, isFinal: isFinal)
-        let index = segments.lastIndex { $0.start <= start }.map { $0 + 1 } ?? 0
-        segments.insert(segment, at: index)
-        dropCleanup(splitAt: index)
+        for part in parts {
+            let trimmed = part.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let id = reusedID ?? UUID()
+            reusedID = nil
+            let segment = Segment(
+                id: id, speaker: part.speaker, start: part.start, text: trimmed, isFinal: isFinal)
+            let index = segments.lastIndex { $0.start <= part.start }.map { $0 + 1 } ?? 0
+            segments.insert(segment, at: index)
+            dropCleanup(splitAt: index)
+        }
+        if isFinal, let start = parts.first?.start { dropEchoes(near: start) }
+    }
+
+    /// The diarizer found two voices to be one; their segments and cleanups stay as they are.
+    mutating func relabel(participant from: Int, as into: Int) {
+        for index in segments.indices where segments[index].speaker == .participant(from) {
+            segments[index].speaker = .participant(into)
+        }
+    }
+
+    /// Participants are numbered in the order they first speak, whatever the diarizer called them.
+    func label(of speaker: TranscriptSpeaker) -> String {
+        label(of: speaker, numbering: participantNumbers())
     }
 
     mutating func dropVolatile() {
@@ -106,6 +148,7 @@ struct LiveTranscript: Sendable, Equatable {
         let cleanupsByFirstID: [UUID: Cleanup] =
             rendition == .original
             ? [:] : Dictionary(uniqueKeysWithValues: cleanups.map { ($0.segmentIDs[0], $0) })
+        let numbers = participantNumbers()
         var blocks: [Block] = []
         var index = segments.startIndex
         while index < segments.endIndex {
@@ -123,14 +166,18 @@ struct LiveTranscript: Sendable, Equatable {
                 blocks[blocks.count - 1].pieces.append(piece)
             } else {
                 blocks.append(
-                    Block(id: segment.id, speaker: segment.speaker, start: segment.start, pieces: [piece]))
+                    Block(
+                        id: segment.id, speaker: segment.speaker,
+                        label: label(of: segment.speaker, numbering: numbers),
+                        participantNumber: number(of: segment.speaker, in: numbers),
+                        start: segment.start, pieces: [piece]))
             }
         }
         return blocks
     }
 
     func plainText(_ rendition: Rendition = .cleaned) -> String {
-        blocks(rendition).map { "[\(Self.timestamp($0.start))] \($0.speaker.label): \($0.text)" }
+        blocks(rendition).map { "[\(Self.timestamp($0.start))] \($0.label): \($0.text)" }
             .joined(separator: "\n")
     }
 
@@ -141,13 +188,51 @@ struct LiveTranscript: Sendable, Equatable {
         let date = Self.formatter("yyyy-MM-dd HH:mm", timeZone).string(from: startedAt)
         let header = "# Transcript\n\n\(date) · \(Self.length(duration))\n"
         return blocks(rendition).reduce(into: header) { document, block in
-            document += "\n**\(block.speaker.label)** · \(Self.timestamp(block.start))\n\n"
+            document += "\n**\(block.label)** · \(Self.timestamp(block.start))\n\n"
             document += "\(block.text)\n"
         }
     }
 
     static func fileName(startedAt: Date, timeZone: TimeZone = .current) -> String {
         "Transcript \(formatter("yyyy-MM-dd HH-mm", timeZone).string(from: startedAt)).md"
+    }
+
+    private func participantNumbers() -> [Int: Int] {
+        segments.reduce(into: [:]) { numbers, segment in
+            guard case .participant(let id) = segment.speaker, numbers[id] == nil else { return }
+            numbers[id] = numbers.count + 1
+        }
+    }
+
+    private func label(of speaker: TranscriptSpeaker, numbering: [Int: Int]) -> String {
+        switch speaker {
+        case .you: "You"
+        case .system: "System"
+        case .participant: "Speaker \(number(of: speaker, in: numbering) ?? 1)"
+        }
+    }
+
+    private func number(of speaker: TranscriptSpeaker, in numbering: [Int: Int]) -> Int? {
+        guard case .participant(let id) = speaker else { return nil }
+        return numbering[id] ?? numbering.count + 1
+    }
+
+    /// The raw microphone hears the speakers; what it overheard belongs to the other side.
+    private mutating func dropEchoes(near start: Duration) {
+        let candidates = segments.filter {
+            $0.speaker == .you && $0.isFinal && !isCleaned($0.id)
+                && $0.start >= start - TranscriptEcho.lookahead
+                && $0.start <= start + TranscriptEcho.lookback
+        }
+        for heard in candidates {
+            let played = segments.filter {
+                $0.speaker.source == .system && $0.isFinal
+                    && $0.start >= heard.start - TranscriptEcho.lookback
+                    && $0.start <= heard.start + TranscriptEcho.lookahead
+            }
+            guard TranscriptEcho.isEcho(heard: heard, of: played) else { continue }
+            segments.removeAll { $0.id == heard.id }
+        }
     }
 
     /// A segment that lands inside a cleanup un-cleans it, so its run can be planned again.

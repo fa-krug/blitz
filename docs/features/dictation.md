@@ -1,11 +1,13 @@
 # Dictation
 
 Dictation is off by default. A global shortcut records from the chosen microphone, transcribes on
-this Mac with Apple's `SpeechAnalyzer` and `SpeechTranscriber` (macOS 26's Speech framework), and
-sends the text through [`TextInjector`](text-injection.md). The AI Agent window's composer has a mic
-of its own that dictates into that field. The design and UX are ported from Tinycast's Dictation;
-its transcription pipeline — an embedded helper app, downloaded Core ML models and the IPC to them —
-is replaced outright by the system's on-device speech model.
+this Mac, and sends the text through [`TextInjector`](text-injection.md). The AI Agent window's
+composer has a mic of its own that dictates into that field. The design and UX are ported from
+Tinycast's Dictation. The engine is Dictation's own choice (`dictationEngine`): Apple's
+`SpeechAnalyzer` and `SpeechTranscriber` (macOS 26's Speech framework) by default, or a downloaded
+Parakeet or Qwen Core ML model that `SpeechModelHelper` runs out of process for
+`SpeechModelManager` — the models, their downloads and the helper are described in
+[speech-models.md](speech-models.md).
 
 `Features/Dictation/` holds:
 
@@ -26,8 +28,8 @@ is replaced outright by the system's on-device speech model.
   Accessibility and macOS has granted the microphone. It is in
   `SettingsBackupCoverage.deliberatelyExcluded` and has no settings.json key, so neither an import
   nor a file can arm a recording shortcut. The chosen microphone stays out of both too, as machine
-  state. The other preferences — mode, language, destination, sounds, live insertion, capitalization
-  — are ordinary and travel in both.
+  state. The other preferences — engine (`dictation.engine`), mode, language, destination, sounds,
+  live insertion, capitalization — are ordinary and travel in both.
 - **Microphone status is read, never prompted on display.** The Permissions, Dictation and
   [Live Transcript](live-transcript.md) panes show it; only a user action asks
   (`Permissions.requestMicrophoneAccess`). The grant and its usage string are shared with Live
@@ -55,12 +57,23 @@ is replaced outright by the system's on-device speech model.
   `DictationTextFormatter` decides from it. An app that exposes no caret gets the plain transcript.
   Capitalization can be switched off without losing the spacing.
 - **Audio never leaves memory.** Mono 16 kHz Float32, capped at five minutes (the limit finishes the
-  recording); nothing is written to disk or sent anywhere, and the speech model runs on device.
-- **The language model is fetched on demand.** `DictationTranscriber` reserves the chosen locale
-  with `AssetInventory` and runs its installation request; Settings shows the state and a Download
-  button with progress, and a session that starts without the model starts the download at once and
-  waits for it before transcribing. Reserved locales are capped by macOS, so switching language
-  releases the oldest reservation first.
+  recording); nothing is written to disk or sent anywhere, and either engine runs on device — a
+  local model's helper receives the samples over a pipe.
+- **The engine is read once per session.** `begin` captures `dictationEngine`, so changing it
+  mid-recording never mixes engines between live chunks and the final pass. A local model that is
+  not downloaded refuses the session up front with a HUD naming it, and nothing is recorded. A live
+  chunk's request to a local model is not cancelled when the recording finishes, since cancelling
+  stops that model's helper just before the final pass needs it.
+- **Apple's language model is fetched on demand.** With the Apple engine, `DictationTranscriber`
+  reserves the chosen locale with `AssetInventory` and runs its installation request; Settings shows
+  the state and a Download button with progress, and a session that starts without the model starts
+  the download at once and waits for it before transcribing. Reserved locales are capped by macOS,
+  so switching language releases the oldest reservation first. A local engine hides the row and
+  never starts an Apple download.
+- **Only a chosen language is a hint.** Qwen gets `QwenLanguage` for the language picked in
+  Settings, read once per session; with System it detects the language itself, so German speech with
+  English terms is not forced into one language. Parakeet always detects it. A language Apple's
+  transcriber lacks still resolves for a local engine.
 - **The language is shared.** Live Transcript transcribes in `dictationLanguage` through the same
   `DictationTranscriber.locale(choice:)`, `status(of:)` and `installation(for:)`, so changing it
   here changes both, and a model downloaded for one serves the other.
@@ -92,11 +105,12 @@ is replaced outright by the system's on-device speech model.
 
 ## Deviations from Tinycast
 
-- **No helper process, models or downloader.** `SpeechTranscriber` replaces Parakeet and Qwen, so the
-  Engine and Model pickers, idle release, the helper's pipes and the model store are gone. The
+- **Apple's model is the default engine.** Parakeet and Qwen are opt-in per feature, and the shared
+  helper and model store live under `Features/SpeechModels/` rather than inside Dictation. The
   language picker lists `SpeechTranscriber.supportedLocales`; *System* resolves to the first
   preferred language the transcriber covers.
-- **No long-recording split.** `SpeechAnalyzer` takes a five-minute buffer in one pass.
+- **No long-recording split in the coordinator.** `SpeechAnalyzer` takes a five-minute buffer in one
+  pass; a local model's helper windows it itself at quiet spots (`DictationAudioChunks.ranges`).
 - **No launcher command.** Tinycast has none either; `blitz://run/dictation` presses the shortcut.
 - **No 🎤-key remap.** Tinycast's dictation key (F20) is out of scope.
 
@@ -112,5 +126,5 @@ Manual, since nothing here can speak into a microphone: enabling (dialog, microp
 denial), toggle and hold (chord, Right Option, Globe), Return and Escape, each destination, live
 insertion on and off, spacing and capitalization against text around the caret in a native field,
 Chromium and our own editors, a language whose model is not yet downloaded (Settings progress, and a
-first dictation that waits for it), sounds with speakers and a Bluetooth headset, ducking and its
+first dictation that waits for it), each local engine and one not downloaded, sounds with speakers and a Bluetooth headset, ducking and its
 recovery after a forced quit mid-recording, and the composer mic (switching chats mid-session).

@@ -103,7 +103,7 @@ Nothing else is needed: the only libraries `dlopen` loads are Apple's own IOBlue
 hardened-runtime entitlement.
 
 `./Scripts/verify-signature.sh <path-to-.app>` asserts all of this — the runtime flag on the app *and*
-on `Contents/Helpers/ClipboardTextHelper`, an intact nested seal, no `get-task-allow`, and an
+on `Contents/Helpers/ClipboardTextHelper` and `SpeechModelHelper`, an intact nested seal, no `get-task-allow`, and an
 entitlement for every usage string `Info.plist` declares. The release job runs it before packaging:
 a nested binary missing the runtime flag is the most common notarization rejection, and a usage string
 missing its entitlement ships a permission that can never be granted.

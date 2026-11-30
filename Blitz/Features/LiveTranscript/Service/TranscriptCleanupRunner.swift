@@ -5,7 +5,7 @@ import Foundation
 enum TranscriptCleanupRunner {
     /// Nil when the reply cannot be the passage, so the caller keeps the raw text.
     static func clean(
-        passage: String, speaker: TranscriptSpeaker, context: String?,
+        passage: String, speaker: String, context: String?,
         using provider: any AIProvider
     ) async throws -> String? {
         let message = TranscriptCleanupPrompt.message(

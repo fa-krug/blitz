@@ -3,16 +3,7 @@ import Speech
 
 /// One source's live transcript: a long-lived `SpeechAnalyzer` fed as the audio arrives.
 @MainActor
-final class StreamingTranscriber {
-    /// A volatile event stands until the next event of this source replaces it; a final one stays.
-    struct Event: Sendable, Equatable {
-        let text: String
-        /// Since this source's first buffer; two sources share a clock only if started together.
-        let start: Duration
-        let end: Duration
-        let isFinal: Bool
-    }
-
+final class StreamingTranscriber: LiveTranscriber {
     enum Failure: LocalizedError {
         case unsupportedLanguage
 
@@ -23,9 +14,8 @@ final class StreamingTranscriber {
         }
     }
 
-    /// Ends after `finish()` or `cancel()`, or throws what stopped the analyzer.
-    let events: AsyncThrowingStream<Event, any Error>
-    private let eventSink: AsyncThrowingStream<Event, any Error>.Continuation
+    let events: AsyncThrowingStream<TranscriberEvent, any Error>
+    private let eventSink: AsyncThrowingStream<TranscriberEvent, any Error>.Continuation
     private let captured: AsyncStream<CapturedBuffer>
     nonisolated private let capturedSink: AsyncStream<CapturedBuffer>.Continuation
     private var analyzer: SpeechAnalyzer?
@@ -87,13 +77,12 @@ final class StreamingTranscriber {
         }
     }
 
-    /// Safe from any thread, real-time ones included: it copies and hands off, never converts.
+    /// Never converts here, since the caller may be a real-time thread.
     nonisolated func append(_ buffer: AVAudioPCMBuffer) {
-        guard let copy = Self.copy(of: buffer) else { return }
-        capturedSink.yield(CapturedBuffer(buffer: copy))
+        guard let copy = CapturedBuffer(copying: buffer) else { return }
+        capturedSink.yield(copy)
     }
 
-    /// Transcribes what is queued, then returns once the last words have arrived as final.
     func finish() async {
         guard !isClosed else { return }
         isClosed = true
@@ -111,7 +100,6 @@ final class StreamingTranscriber {
         reading = nil
     }
 
-    /// Drops whatever has not been transcribed; also ends a `finish()` still waiting.
     func cancel() {
         isClosed = true
         capturedSink.finish()
@@ -130,10 +118,28 @@ final class StreamingTranscriber {
         if isClosed { throw CancellationError() }
     }
 
-    nonisolated private static func event(from result: SpeechTranscriber.Result) -> Event {
-        Event(
+    nonisolated private static func event(from result: SpeechTranscriber.Result) -> TranscriberEvent {
+        TranscriberEvent(
             text: String(result.text.characters), start: duration(result.range.start),
-            end: duration(result.range.end), isFinal: result.isFinal)
+            end: duration(result.range.end), isFinal: result.isFinal, words: words(of: result))
+    }
+
+    /// A run without a time, such as the space between words, joins the word before it.
+    nonisolated private static func words(of result: SpeechTranscriber.Result) -> [TranscriptWord] {
+        var words: [TranscriptWord] = []
+        for run in result.text.runs {
+            let text = String(result.text[run.range].characters)
+            if let range = run.audioTimeRange {
+                words.append(
+                    TranscriptWord(text: text, start: duration(range.start), end: duration(range.end)))
+            } else if let last = words.popLast() {
+                words.append(TranscriptWord(text: last.text + text, start: last.start, end: last.end))
+            } else {
+                let start = duration(result.range.start)
+                words.append(TranscriptWord(text: text, start: start, end: start))
+            }
+        }
+        return words
     }
 
     nonisolated private static func duration(_ time: CMTime) -> Duration {
@@ -145,65 +151,11 @@ final class StreamingTranscriber {
         _ captured: AsyncStream<CapturedBuffer>,
         into input: AsyncStream<AnalyzerInput>.Continuation, as format: AVAudioFormat
     ) async {
-        var converter: AVAudioConverter?
+        var resampler = AudioResampler(to: format)
         for await item in captured {
-            let source = item.buffer
-            if source.format == format {
-                input.yield(AnalyzerInput(buffer: source))
-                continue
-            }
-            if converter?.inputFormat != source.format {
-                converter = AVAudioConverter(from: source.format, to: format)
-                // A stereo tap carries a call panned to either side; dropping one channel loses it.
-                converter?.downmix = true
-            }
-            guard let converter, let converted = convert(source, with: converter) else { continue }
+            guard let converted = resampler.convert(item.buffer) else { continue }
             input.yield(AnalyzerInput(buffer: converted))
         }
         input.finish()
     }
-
-    nonisolated private static func convert(
-        _ source: AVAudioPCMBuffer, with converter: AVAudioConverter
-    ) -> AVAudioPCMBuffer? {
-        let ratio = converter.outputFormat.sampleRate / converter.inputFormat.sampleRate
-        // Headroom for the frames a resampler held back from the previous buffer.
-        let capacity = AVAudioFrameCount((Double(source.frameLength) * ratio).rounded(.up)) + 1024
-        guard let output = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: capacity)
-        else { return nil }
-        var supplied = false
-        var error: NSError?
-        // `.noDataNow` rather than end of stream, so the resampler keeps its tail for the next one.
-        let status = converter.convert(to: output, error: &error) { _, inputStatus in
-            guard !supplied else {
-                inputStatus.pointee = .noDataNow
-                return nil
-            }
-            supplied = true
-            inputStatus.pointee = .haveData
-            return source
-        }
-        guard status != .error, output.frameLength > 0 else { return nil }
-        return output
-    }
-
-    nonisolated private static func copy(of buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-        guard buffer.frameLength > 0,
-            let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength)
-        else { return nil }
-        copy.frameLength = buffer.frameLength
-        let source = UnsafeMutableAudioBufferListPointer(
-            UnsafeMutablePointer(mutating: buffer.audioBufferList))
-        let target = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
-        for (from, to) in zip(source, target) {
-            guard let data = from.mData, let destination = to.mData else { continue }
-            destination.copyMemory(from: data, byteCount: Int(min(from.mDataByteSize, to.mDataByteSize)))
-        }
-        return copy
-    }
-}
-
-/// Unchecked because each is a fresh copy, touched only by the feeding task once handed off.
-private struct CapturedBuffer: @unchecked Sendable {
-    let buffer: AVAudioPCMBuffer
 }
