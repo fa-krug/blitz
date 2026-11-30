@@ -47,8 +47,8 @@ struct SettingsFileTest {
             SettingsFileKey.sections == [
                 "general", "appearance", "hyperKey", "calculator", "search", "applications",
                 "commands", "quicklinks", "appleShortcuts", "fallbacks", "ai", "quickActions",
-                "fileSearch", "notes", "snippets", "dictation", "navigation", "windowManagement",
-                "clipboard", "emoji", "calendar", "extensions"
+                "fileSearch", "notes", "snippets", "dictation", "liveTranscript", "navigation",
+                "windowManagement", "clipboard", "emoji", "calendar", "extensions"
             ])
 
         // A file that could switch one of these on would grant what only the app may ask for.
@@ -68,6 +68,9 @@ struct SettingsFileTest {
         check(
             "the waiting notification is an ordinary preference, so the file carries it",
             SettingsFileKey(rawValue: "ai.notifyWhenWaiting") == .aiNotifyWhenWaiting)
+        check(
+            "live cleanup is an ordinary preference, so the file carries it",
+            SettingsFileKey(rawValue: "liveTranscript.autoCleanup") == .liveTranscriptAutoCleanup)
     }
 
     // MARK: - Values

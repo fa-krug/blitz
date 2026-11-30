@@ -17,7 +17,8 @@ in `Features/WindowManagement/`.
   access, Dictation (microphone), Live Transcript (microphone and system audio), Auto Join, Camera
   Preview, Quick Actions, MCP, chat access to the calendar and reminders,
   and clipboard and screenshot text recognition are switched on only in the app, which asks first.
-  `settings-file-test` checks those paths stay absent.
+  `settings-file-test` checks those paths stay absent. `liveTranscript.autoCleanup` is not one: it
+  acts only on a recording the switch already allowed, and only while AI is on.
 - **`SettingsFileSchema`'s switch is exhaustive.** A new `SettingsFileKey` case fails to build until it
   is bound to a property.
 - **A bad edit never costs a setting.** A key the file leaves out keeps its value; a value Blitz

@@ -580,6 +580,12 @@ enum SettingsSearchCatalog {
             .liveTranscriptLiveTranscript, "Enable Live Transcript",
             keywords: ["microphone", "system audio", "permission", "record"]),
         .init(
+            group: .liveTranscriptAICleanup, "AI Cleanup",
+            keywords: ["ai", "llm", "model", "tidy", "punctuation", "reasoning effort"]),
+        .init(
+            .liveTranscriptAICleanup, "Clean up while recording",
+            keywords: ["ai", "automatic", "live", "tidy", "passage"]),
+        .init(
             group: .liveTranscriptCommands, "Live Transcript commands",
             keywords: ["shortcut", "launcher", "start", "stop"])
     ]

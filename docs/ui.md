@@ -356,7 +356,9 @@ traffic lights sit at `noteTrafficLightInset`, centred in the `noteTitlebar` ban
 Unlike Notes, SwiftUI draws the whole band and it floats over the transcript: a drag region, the
 status centred on the window within `noteTitleInset`, and at the trailing edge the launcher's footer
 capsule (`BarButton`s, `isCompact`, around `noteGlyph` frames in `frosted(in: Capsule())`) holding
-Stop, Copy and Save. Hover labels are Blitz's `tooltip`, hung below, since an AppKit tooltip never
+Stop, Clean Up (`wand.and.sparkles`, only while AI is on, a `progress` `Spinner` in its frame while
+cleanup runs), the rendition switch (`text.badge.checkmark` while showing Cleaned, `text.quote`
+while showing Original, once anything is cleaned), Copy and Save. Hover labels are Blitz's `tooltip`, hung below, since an AppKit tooltip never
 shows while the app sits inactive behind the panel. The status reads in `Typography.bar`: a
 `colorDot` in `destructive` that pulses while recording (steady under Reduce Motion), the phase in
 `textPrimary`, the clock in monospaced `textSecondary`, and the language under them in `rowTrailing`
@@ -366,8 +368,9 @@ The transcript starts below the band through `contentMargins`, ignores the safe 
 under it through `edgeDissolve()`. Each speaker's run is one block, `Spacing.xl` apart: the label
 in `sectionHeader` — `primaryAction` for You, `textSecondary` for System — beside its timestamp in
 `rowTrailing` `textTertiary`, then the text in `rowTitle` with `chatLine` spacing, settled words in
-`noteText` and volatile ones in `textSecondary`. Text is selectable. With nothing transcribed the
-body is a `noteEmptyGlyph` waveform over the phase's message. See
+`noteText` and volatile ones — and a chunk the model is still reading — in `textSecondary`, that
+block with a `rowTrailing` `progress` `Spinner` after its timestamp. Text is selectable. With
+nothing transcribed the body is a `noteEmptyGlyph` waveform over the phase's message. See
 [features/live-transcript.md](features/live-transcript.md).
 
 ---

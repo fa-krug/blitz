@@ -97,6 +97,13 @@ struct SettingsBackupTest {
         }
 
         check(
+            "the transcript cleanup model stays with this Mac's AI setup",
+            excluded[AppSettingsKey.aiLiveTranscriptCleanupModel.rawValue] != nil
+                && mirrored.values.allSatisfy { $0 != .aiLiveTranscriptCleanupModel })
+        check(
+            "Clean up while recording rides the settings backup",
+            mirrored["liveTranscriptAutoCleanup"] == .liveTranscriptAutoCleanup)
+        check(
             "the waiting notification stays with this Mac's AI setup",
             excluded[AppSettingsKey.aiNotifyWhenWaiting.rawValue] != nil
                 && mirrored.values.allSatisfy { $0 != .aiNotifyWhenWaiting })

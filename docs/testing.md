@@ -921,6 +921,18 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
 - Scrolling up stops the list following new words; scrolling back to the end resumes it
 - Quitting mid-recording turns the microphone indicator off with the app
 - Export with Live Transcript on, import onto a clean profile: it comes back **off**
+- With AI off, the panel has no Clean Up button. With AI on and Clean up while recording off, Clean
+  Up after Stop dims each chunk with a spinner by its label as the model reads it, the status reads
+  Cleaning up…, and the text comes back punctuated and without fillers; the rendition switch then
+  shows Original and back, and Copy and Save write whichever is shown
+- With Clean up while recording on, a finished turn is cleaned a few seconds after the other side
+  speaks or after a pause, a long monologue in passes, and Stop cleans the tail on its own
+- Clean Up mid-recording cleans everything final at once, then live cleanup carries on; turning
+  the setting or AI off mid-recording stops it, and AI off removes the button
+- A failing model (a removed API key, an offline endpoint) reports once in the HUD, leaves the text
+  raw and stops live cleanup for that recording; Clean Up retries and reports each failure
+- Closing while a cleanup pass runs cancels it and still asks about unsaved text; a Copy of either
+  rendition counts as saved
 
 ### Reminders
 

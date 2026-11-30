@@ -67,7 +67,7 @@ private struct LiveTranscriptStatus: View {
         case .starting: "Starting…"
         case .recording: "Recording"
         case .stopping: "Finishing…"
-        case .stopped: "Stopped"
+        case .stopped: coordinator.isCleaningUp ? "Cleaning up…" : "Stopped"
         }
     }
 
@@ -101,6 +101,27 @@ private struct LiveTranscriptActions: View {
             if coordinator.phase.isActive {
                 action("stop.circle", "Stop Recording", coordinator.stop)
             }
+            if coordinator.offersCleanUp {
+                button("Clean up with AI", coordinator.cleanUp) {
+                    if coordinator.isCleaningUp || !coordinator.cleaningIDs.isEmpty {
+                        Spinner()
+                            .font(.system(size: Theme.Size.noteGlyph))
+                            .foregroundStyle(Theme.Colors.progress)
+                    } else {
+                        SymbolImage(name: "wand.and.sparkles", size: Theme.Size.noteGlyph)
+                    }
+                }
+                .disabled(!coordinator.canCleanUp)
+            }
+            // Shown with AI off too, since Copy and Save still write the rendition chosen here.
+            if coordinator.transcript.hasCleanups {
+                switch coordinator.rendition {
+                case .cleaned:
+                    action("text.badge.checkmark", "Show original", coordinator.toggleRendition)
+                case .original:
+                    action("text.quote", "Show cleaned", coordinator.toggleRendition)
+                }
+            }
             action("doc.on.doc", "Copy Transcript", coordinator.copy)
                 .disabled(!coordinator.canExport)
             action("square.and.arrow.down", "Save as Markdown  ⌘S", coordinator.save)
@@ -115,8 +136,15 @@ private struct LiveTranscriptActions: View {
     private func action(
         _ symbol: String, _ label: String, _ perform: @escaping () -> Void
     ) -> some View {
+        button(label, perform) { SymbolImage(name: symbol, size: Theme.Size.noteGlyph) }
+    }
+
+    private func button(
+        _ label: String, _ perform: @escaping () -> Void,
+        @ViewBuilder glyph: () -> some View
+    ) -> some View {
         BarButton(isCompact: true, action: perform) {
-            SymbolImage(name: symbol, size: Theme.Size.noteGlyph)
+            glyph()
                 .frame(width: Theme.Size.noteGlyph, height: Theme.Size.noteGlyph)
         }
         .focusable(false)
@@ -182,8 +210,8 @@ private struct LiveTranscriptList: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
-                    ForEach(TranscriptBlock.blocks(of: coordinator.transcript.segments)) { block in
-                        TranscriptBlockView(block: block)
+                    ForEach(coordinator.transcript.blocks(coordinator.rendition)) { block in
+                        TranscriptBlockView(block: block, cleaningIDs: coordinator.cleaningIDs)
                     }
                     Color.clear
                         .frame(height: Theme.Spacing.xxs)
@@ -226,29 +254,9 @@ private struct LiveTranscriptList: View {
     }
 }
 
-/// Consecutive segments of one speaker, drawn under one label.
-private struct TranscriptBlock: Identifiable {
-    let speaker: TranscriptSpeaker
-    let start: Duration
-    var segments: [LiveTranscript.Segment]
-
-    /// The first segment's, which a volatile keeps as it turns final, so the row is never rebuilt.
-    var id: UUID { segments[0].id }
-
-    static func blocks(of segments: [LiveTranscript.Segment]) -> [TranscriptBlock] {
-        segments.reduce(into: []) { blocks, segment in
-            if blocks.last?.speaker == segment.speaker {
-                blocks[blocks.count - 1].segments.append(segment)
-            } else {
-                blocks.append(
-                    TranscriptBlock(speaker: segment.speaker, start: segment.start, segments: [segment]))
-            }
-        }
-    }
-}
-
 private struct TranscriptBlockView: View {
-    let block: TranscriptBlock
+    let block: LiveTranscript.Block
+    let cleaningIDs: Set<UUID>
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
@@ -260,6 +268,12 @@ private struct TranscriptBlockView: View {
                     .font(Theme.Typography.rowTrailing)
                     .monospacedDigit()
                     .foregroundStyle(Theme.Colors.textTertiary)
+                if block.pieces.contains(where: { cleaningIDs.contains($0.id) }) {
+                    Spinner()
+                        .font(Theme.Typography.rowTrailing)
+                        .foregroundStyle(Theme.Colors.progress)
+                        .accessibilityLabel("Cleaning up")
+                }
             }
             Text(text)
                 .font(Theme.Typography.rowTitle)
@@ -275,12 +289,13 @@ private struct TranscriptBlockView: View {
         }
     }
 
-    /// Words still being recognized read dimmer until the transcriber settles on them.
+    /// Words still being recognized, or being cleaned, read dimmer until they settle.
     private var text: AttributedString {
-        block.segments.enumerated().reduce(into: AttributedString()) { text, item in
-            var run = AttributedString(item.offset == 0 ? item.element.text : " " + item.element.text)
-            run.swiftUI.foregroundColor =
-                item.element.isFinal ? Theme.Colors.noteText : Theme.Colors.textSecondary
+        block.pieces.enumerated().reduce(into: AttributedString()) { text, item in
+            let piece = item.element
+            var run = AttributedString(item.offset == 0 ? piece.text : " " + piece.text)
+            let settled = piece.kind != .volatile && !cleaningIDs.contains(piece.id)
+            run.swiftUI.foregroundColor = settled ? Theme.Colors.noteText : Theme.Colors.textSecondary
             text += run
         }
     }

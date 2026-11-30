@@ -98,6 +98,7 @@ struct AIProviderTests {
         installedCLIStreamsDecode()
         settingsPersistAndRepairSelections()
         smartReminderModelOverridesAndFallsBack()
+        liveTranscriptCleanupModelOverridesAndFallsBack()
         installedModelLoadingPreferencePersists()
         shownModelsFilterThePicker()
         switchedOffRoutesLeaveTheDefault()
@@ -2237,6 +2238,59 @@ struct AIProviderTests {
         expect(
             store.smartReminderModel == nil,
             "an installed model the tool no longer lists drops the override")
+    }
+
+    static func liveTranscriptCleanupModelOverridesAndFallsBack() {
+        let suite = "AIProviderTests.liveTranscriptCleanupModel"
+        let defaults = isolatedDefaults(suite)
+        defer { discardSuite(suite, defaults) }
+        let connectionID = UUID()
+        let store = AISettingsStore(defaults: defaults, isAppleIntelligenceAvailable: { true })
+        store.save(AIConnection(id: connectionID, name: "Fast", models: ["small", "large"]))
+        expect(
+            store.liveTranscriptCleanupRoute == store.defaultModel,
+            "transcript cleanup follows the default unless chosen")
+
+        let small = AIModelSelection.api(connection: connectionID, model: "small", effort: nil)
+        store.selectLiveTranscriptCleanupModel(small)
+        store.selectLiveTranscriptCleanupModel(
+            .api(connection: connectionID, model: "missing", effort: nil))
+        expect(
+            store.liveTranscriptCleanupRoute == small,
+            "a model the connection lacks is not selectable for cleanup")
+        expect(store.smartReminderModel == nil, "the cleanup override leaves Smart Reminder alone")
+        expect(
+            AISettingsStore(defaults: defaults).liveTranscriptCleanupModel == small,
+            "the cleanup override survives a restart")
+
+        store.setRoute(.api(connectionID), enabled: false)
+        expect(
+            store.liveTranscriptCleanupModel == nil,
+            "switching its route off drops the cleanup override")
+        store.setRoute(.api(connectionID), enabled: true)
+
+        store.selectLiveTranscriptCleanupModel(small)
+        store.save(AIConnection(id: connectionID, name: "Fast", models: ["large"]))
+        expect(
+            store.liveTranscriptCleanupModel == nil,
+            "a model removed from its connection drops the cleanup override")
+
+        store.selectLiveTranscriptCleanupModel(
+            .api(connection: connectionID, model: "large", effort: nil))
+        store.removeConnection(id: connectionID)
+        expect(
+            store.liveTranscriptCleanupModel == nil, "a removed connection drops the cleanup override")
+        expect(
+            store.liveTranscriptCleanupRoute == .appleIntelligence,
+            "with no override cleanup takes the default again")
+
+        store.selectLiveTranscriptCleanupModel(.claude(model: "sonnet", effort: nil))
+        store.reconcile(
+            installed: .claude, models: [InstalledAIModel(id: "haiku", name: "Haiku")],
+            isUnavailable: false)
+        expect(
+            store.liveTranscriptCleanupModel == nil,
+            "an installed model the tool no longer lists drops the cleanup override")
     }
 
     static func installedModelLoadingPreferencePersists() {

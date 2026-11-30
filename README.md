@@ -59,7 +59,8 @@ use**, rendered as native SwiftUI.
 - **Dictation** — press or hold a shortcut and speak; Apple's on-device speech model types it into
   the app you were using, or into AI Chat from its own mic button.
 - **Live Transcript** — transcribe your microphone and the Mac's own audio side by side as a call
-  goes, on this Mac, then copy it or save it as Markdown.
+  goes, on this Mac, then copy it or save it as Markdown. With AI on, a model can tidy the
+  punctuation and fillers as you go or on request, with the original always one click away.
 - **Camera and QR codes** — a live, mirrored preview to check yourself before a call, a photo to the
   clipboard, or a QR code read and opened.
 

@@ -14,7 +14,11 @@ final class AISettingsStore {
     }
     /// Nil follows `defaultModel`; a dead override is dropped rather than rerouted.
     private(set) var smartReminderModel: AIModelSelection? {
-        didSet { persistSmartReminderModel() }
+        didSet { persist(smartReminderModel, key: .aiSmartReminderModel) }
+    }
+    /// Nil follows `defaultModel`; a dead override is dropped rather than rerouted.
+    private(set) var liveTranscriptCleanupModel: AIModelSelection? {
+        didSet { persist(liveTranscriptCleanupModel, key: .aiLiveTranscriptCleanupModel) }
     }
     /// Off by default: a prompt reaches a search engine only once the user has said so.
     var webSearchEnabled: Bool {
@@ -107,6 +111,8 @@ final class AISettingsStore {
             defaults.data(forKey: AppSettingsKey.aiDefaultModel.rawValue))
         smartReminderModel = Self.decodeSelection(
             defaults.data(forKey: AppSettingsKey.aiSmartReminderModel.rawValue))
+        liveTranscriptCleanupModel = Self.decodeSelection(
+            defaults.data(forKey: AppSettingsKey.aiLiveTranscriptCleanupModel.rawValue))
         webSearchEnabled =
             defaults.object(forKey: AppSettingsKey.aiWebSearch.rawValue) as? Bool ?? false
         choicesEnabled =
@@ -149,10 +155,12 @@ final class AISettingsStore {
         if defaultModel == nil {
             defaultModel = firstAvailableSelection()
         }
-        if case .api(let connection, let model, _) = smartReminderModel,
-            !connections.contains(where: { $0.id == connection && $0.models.contains(model) })
-        {
-            smartReminderModel = nil
+        for override in Self.overrides {
+            if case .api(let connection, let model, _) = self[keyPath: override],
+                !connections.contains(where: { $0.id == connection && $0.models.contains(model) })
+            {
+                self[keyPath: override] = nil
+            }
         }
     }
 
@@ -168,15 +176,21 @@ final class AISettingsStore {
     }
 
     func selectSmartReminderModel(_ selection: AIModelSelection?) {
-        if case .api(let connection, let model, _) = selection {
-            guard self.connection(id: connection)?.models.contains(model) == true else { return }
-        }
-        smartReminderModel = selection
+        selectOverride(selection, at: \.smartReminderModel)
     }
 
     /// The override while its route is on; otherwise Smart Reminder follows the default.
     var smartReminderRoute: AIModelSelection? {
-        smartReminderModel.flatMap { isRouteEnabled($0.source) ? $0 : nil } ?? defaultModel
+        route(overriddenBy: smartReminderModel)
+    }
+
+    func selectLiveTranscriptCleanupModel(_ selection: AIModelSelection?) {
+        selectOverride(selection, at: \.liveTranscriptCleanupModel)
+    }
+
+    /// The override while its route is on; otherwise transcript cleanup follows the default.
+    var liveTranscriptCleanupRoute: AIModelSelection? {
+        route(overriddenBy: liveTranscriptCleanupModel)
     }
 
     func save(_ connection: AIConnection) {
@@ -204,13 +218,15 @@ final class AISettingsStore {
                 connection: connection.id, model: model,
                 effort: connection.reasoningOptions(for: model)?.resolvedEffort(nil))
         }
-        if case .api(connection.id, let model, let effort) = smartReminderModel {
-            smartReminderModel =
-                connection.models.contains(model)
-                ? .api(
-                    connection: connection.id, model: model,
-                    effort: connection.reasoningOptions(for: model)?.resolvedEffort(effort))
-                : nil
+        for override in Self.overrides {
+            if case .api(connection.id, let model, let effort) = self[keyPath: override] {
+                self[keyPath: override] =
+                    connection.models.contains(model)
+                    ? .api(
+                        connection: connection.id, model: model,
+                        effort: connection.reasoningOptions(for: model)?.resolvedEffort(effort))
+                    : nil
+            }
         }
     }
 
@@ -218,13 +234,15 @@ final class AISettingsStore {
         connections.removeAll { $0.id == id }
         shownModels[AIModelSource.api(id).storageKey] = nil
         disabledRoutes.remove(AIModelSource.api(id).storageKey)
-        if case .api(id, _, _) = smartReminderModel { smartReminderModel = nil }
+        for override in Self.overrides {
+            if case .api(id, _, _) = self[keyPath: override] { self[keyPath: override] = nil }
+        }
         guard case .api(id, _, _) = defaultModel else { return }
         defaultModel = firstAvailableSelection()
     }
 
     func reconcile(codexModels models: [ChatGPTSubscription.Model], isUnavailable: Bool) {
-        reconcileSmartReminderModel(
+        reconcileOverrides(
             on: .codex, isUnavailable: isUnavailable, models: models.map(\.id)
         ) { id, effort in models.first { $0.id == id }?.resolvedEffort(effort) }
         guard case .codex(let model, let effort) = defaultModel else { return }
@@ -246,7 +264,7 @@ final class AISettingsStore {
     func reconcile(
         installed kind: InstalledAIKind, models: [InstalledAIModel], isUnavailable: Bool
     ) {
-        reconcileSmartReminderModel(
+        reconcileOverrides(
             on: kind.source, isUnavailable: isUnavailable, models: models.map(\.id)
         ) { id, effort in models.first { $0.id == id }?.resolvedEffort(effort) }
         let selectedModel: String
@@ -307,7 +325,9 @@ final class AISettingsStore {
         } else {
             disabledRoutes.insert(source.storageKey)
             if defaultModel?.source == source { defaultModel = firstAvailableSelection() }
-            if smartReminderModel?.source == source { smartReminderModel = nil }
+            for override in Self.overrides where self[keyPath: override]?.source == source {
+                self[keyPath: override] = nil
+            }
         }
         if defaultModel == nil { defaultModel = firstAvailableSelection() }
     }
@@ -456,20 +476,40 @@ final class AISettingsStore {
             environment: values.filter { names.contains($0.key) })
     }
 
-    private func reconcileSmartReminderModel(
+    private typealias Override = ReferenceWritableKeyPath<AISettingsStore, AIModelSelection?>
+
+    /// The per-feature models that fall back to `defaultModel`, each repaired the same way.
+    private static let overrides: [Override] = [\.smartReminderModel, \.liveTranscriptCleanupModel]
+
+    private func selectOverride(_ selection: AIModelSelection?, at override: Override) {
+        if case .api(let connection, let model, _) = selection {
+            guard self.connection(id: connection)?.models.contains(model) == true else { return }
+        }
+        self[keyPath: override] = selection
+    }
+
+    private func route(overriddenBy selection: AIModelSelection?) -> AIModelSelection? {
+        selection.flatMap { isRouteEnabled($0.source) ? $0 : nil } ?? defaultModel
+    }
+
+    private func reconcileOverrides(
         on source: AIModelSource, isUnavailable: Bool, models: [String],
         resolvedEffort: (String, String?) -> String?
     ) {
-        guard let selection = smartReminderModel, selection.source == source else { return }
-        if isUnavailable {
-            smartReminderModel = nil
-            return
+        for override in Self.overrides {
+            guard let selection = self[keyPath: override], selection.source == source else {
+                continue
+            }
+            if isUnavailable {
+                self[keyPath: override] = nil
+                continue
+            }
+            guard !models.isEmpty else { continue }
+            let repaired =
+                models.contains(selection.model)
+                ? selection.withEffort(resolvedEffort(selection.model, selection.effort)) : nil
+            if repaired != selection { self[keyPath: override] = repaired }
         }
-        guard !models.isEmpty else { return }
-        let repaired =
-            models.contains(selection.model)
-            ? selection.withEffort(resolvedEffort(selection.model, selection.effort)) : nil
-        if repaired != selection { smartReminderModel = repaired }
     }
 
     /// The on-device model leads: free, private, always configured, so never a surprising landing.
@@ -545,13 +585,12 @@ final class AISettingsStore {
         return rules
     }
 
-    private func persistSmartReminderModel() {
-        guard let smartReminderModel, let data = try? JSONEncoder().encode(smartReminderModel)
-        else {
-            defaults.removeObject(forKey: AppSettingsKey.aiSmartReminderModel.rawValue)
+    private func persist(_ selection: AIModelSelection?, key: AppSettingsKey) {
+        guard let selection, let data = try? JSONEncoder().encode(selection) else {
+            defaults.removeObject(forKey: key.rawValue)
             return
         }
-        defaults.set(data, forKey: AppSettingsKey.aiSmartReminderModel.rawValue)
+        defaults.set(data, forKey: key.rawValue)
     }
 
     private func persistDefaultModel() {

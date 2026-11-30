@@ -39,6 +39,9 @@ struct LiveTranscriptSettingsView: View {
             }
             .settingsAnchor(.liveTranscriptLiveTranscript)
 
+            LiveTranscriptCleanupSection()
+                .settingsEnabled(settings.liveTranscriptEnabled && settings.aiEnabled)
+
             FeatureCommandsSection(owner: .liveTranscript, anchor: .liveTranscriptCommands)
                 .settingsEnabled(settings.liveTranscriptEnabled)
         }
@@ -60,5 +63,48 @@ struct LiveTranscriptSettingsView: View {
         Binding(
             get: { settings.liveTranscriptEnabled },
             set: { core.liveTranscriptCoordinator.setEnabled($0) })
+    }
+}
+
+private struct LiveTranscriptCleanupSection: View {
+    @Environment(AppSettings.self) private var settings
+    @Environment(AISettingsStore.self) private var aiSettings
+    @Environment(CodexSubscriptionManager.self) private var subscription
+    @Environment(InstalledAIManager.self) private var installedAI
+
+    var body: some View {
+        @Bindable var settings = settings
+        Section {
+            Toggle(isOn: $settings.liveTranscriptAutoCleanup) {
+                SettingsRowTitle(.liveTranscriptAICleanup, "Clean up while recording")
+                Text(
+                    settings.aiEnabled
+                        ? "Tidies each finished passage as the conversation goes on."
+                        : "Turn on AI in Settings ▸ AI first.")
+            }
+            AIModelSelectionRows(
+                selection: aiSettings.liveTranscriptCleanupModel,
+                inheritedTitle: "Same as default model",
+                select: aiSettings.selectLiveTranscriptCleanupModel,
+                modelLabel: {
+                    SettingsRowTitle(.liveTranscriptAICleanup, "Model")
+                    Text("Tidies the transcript’s wording and punctuation.")
+                },
+                effortLabel: {
+                    SettingsRowTitle(.liveTranscriptAICleanup, "Reasoning effort")
+                }
+            )
+        } header: {
+            SettingsSectionHeader(.liveTranscriptAICleanup)
+        } footer: {
+            Text(
+                "Cleanup sends the transcript’s text, never audio, to the chosen model. Apple "
+                    + "Intelligence keeps it on this Mac; other models send it to their provider."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        // A route that went away while this pane was closed must not show as chosen.
+        .onAppear { aiSettings.reconcile(subscription: subscription, installedAI: installedAI) }
     }
 }

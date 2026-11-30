@@ -541,6 +541,12 @@ final class AppSettings {
         didSet { defaults.set(liveTranscriptEnabled, forKey: Key.liveTranscriptEnabled.rawValue) }
     }
 
+    var liveTranscriptAutoCleanup: Bool {
+        didSet {
+            defaults.set(liveTranscriptAutoCleanup, forKey: Key.liveTranscriptAutoCleanup.rawValue)
+        }
+    }
+
     var calendarShowInLauncher: Bool {
         didSet {
             defaults.set(calendarShowInLauncher, forKey: Key.calendarShowInLauncher.rawValue)
@@ -872,6 +878,7 @@ final class AppSettings {
             defaults.object(forKey: Key.dictationAdaptsCapitalization.rawValue) == nil
             || defaults.bool(forKey: Key.dictationAdaptsCapitalization.rawValue)
         liveTranscriptEnabled = defaults.bool(forKey: Key.liveTranscriptEnabled.rawValue)
+        liveTranscriptAutoCleanup = defaults.bool(forKey: Key.liveTranscriptAutoCleanup.rawValue)
         calendarShowInLauncher =
             defaults.object(forKey: Key.calendarShowInLauncher.rawValue) == nil
             || defaults.bool(forKey: Key.calendarShowInLauncher.rawValue)

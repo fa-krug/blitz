@@ -82,6 +82,7 @@ extension SettingsAnchor {
     static let dictationOutput = Self(tab: .dictation, title: "Output")
 
     static let liveTranscriptLiveTranscript = Self(tab: .liveTranscript, title: "Live Transcript")
+    static let liveTranscriptAICleanup = Self(tab: .liveTranscript, title: "AI Cleanup")
     static let liveTranscriptCommands = Self(tab: .liveTranscript, title: "Commands")
 
     static let navigationNavigation = Self(tab: .navigation, title: "Navigation")

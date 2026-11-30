@@ -76,7 +76,8 @@ enum SettingsBackupCoverage {
         "dictationDestination": .dictationDestination,
         "dictationPlaysSounds": .dictationPlaysSounds,
         "dictationLiveInsertion": .dictationLiveInsertion,
-        "dictationAdaptsCapitalization": .dictationAdaptsCapitalization
+        "dictationAdaptsCapitalization": .dictationAdaptsCapitalization,
+        "liveTranscriptAutoCleanup": .liveTranscriptAutoCleanup
     ]
 
     /// The `SettingsData` fields no `AppSettings` key stands behind, and what they read instead.
@@ -140,6 +141,9 @@ enum SettingsBackupCoverage {
         AppSettingsKey.aiSmartReminderModel.rawValue:
             "Names an external AI destination for what is typed into Smart Reminder; an import must "
             + "not choose one.",
+        AppSettingsKey.aiLiveTranscriptCleanupModel.rawValue:
+            "Names an external AI destination for a transcript of what was said aloud; an import "
+            + "must not choose one.",
         AppSettingsKey.aiWebSearch.rawValue:
             "Whether prompts may reach a search engine is a choice each Mac makes for itself.",
         AppSettingsKey.aiChoices.rawValue:

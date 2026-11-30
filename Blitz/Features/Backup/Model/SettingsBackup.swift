@@ -105,6 +105,7 @@ struct SettingsBackup: Codable {
         var dictationPlaysSounds: Bool?
         var dictationLiveInsertion: Bool?
         var dictationAdaptsCapitalization: Bool?
+        var liveTranscriptAutoCleanup: Bool?
     }
 
     /// One entry per bindable action. docs/features/hotkeys.md#persistence
@@ -221,7 +222,8 @@ extension SettingsBackup {
             dictationDestination: s.dictationDestination.rawValue,
             dictationPlaysSounds: s.dictationPlaysSounds,
             dictationLiveInsertion: s.dictationLiveInsertion,
-            dictationAdaptsCapitalization: s.dictationAdaptsCapitalization)
+            dictationAdaptsCapitalization: s.dictationAdaptsCapitalization,
+            liveTranscriptAutoCleanup: s.liveTranscriptAutoCleanup)
 
         let hk = core.hotKeys
         var hotkeys = HotkeyBackup()
@@ -641,6 +643,10 @@ extension SettingsBackup {
         }
         if let flag = s.dictationAdaptsCapitalization {
             settings.dictationAdaptsCapitalization = flag
+            count += 1
+        }
+        if let flag = s.liveTranscriptAutoCleanup {
+            settings.liveTranscriptAutoCleanup = flag
             count += 1
         }
         return count

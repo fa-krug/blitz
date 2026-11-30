@@ -699,6 +699,16 @@ final class AppCore {
             installedAI: installedAI, guardrails: .permissiveContentTransformations)
     }
 
+    /// Its own model or the default; the speech tidied is the reader's own, so guardrails relax.
+    func liveTranscriptCleanupProvider() throws -> any AIProvider {
+        guard let selection = aiSettings.liveTranscriptCleanupRoute else {
+            throw AIProviderError.unavailable("Choose a model in Settings \u{2192} Live Transcript.")
+        }
+        return try AIProviderFactory.make(
+            selection: selection, settings: aiSettings, subscription: codexSubscription,
+            installedAI: installedAI, guardrails: .permissiveContentTransformations)
+    }
+
     // MARK: - Feature switches
 
     private func observeFeatureSwitches() {
@@ -759,6 +769,7 @@ final class AppCore {
             reproject: {
                 $0.aiChatCoordinator.applyEnabled()
                 $0.remindersCoordinator.applyCommands()
+                $0.liveTranscriptCoordinator.applyCleanupSettings()
             })
         track(
             {
@@ -777,6 +788,9 @@ final class AppCore {
         track(
             { _ = $0.liveTranscriptEnabled },
             reproject: { $0.liveTranscriptCoordinator.applyEnabled() })
+        track(
+            { _ = $0.liveTranscriptAutoCleanup },
+            reproject: { $0.liveTranscriptCoordinator.applyCleanupSettings() })
         track(
             { _ = $0.dictationLanguage },
             reproject: {

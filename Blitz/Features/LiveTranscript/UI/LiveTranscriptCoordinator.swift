@@ -28,6 +28,12 @@ final class LiveTranscriptCoordinator {
     private(set) var duration: Duration?
     /// The language being transcribed, as the reader's own language names it.
     private(set) var localeName: String?
+    /// What the window shows, and what Copy and Save write.
+    private(set) var rendition: LiveTranscript.Rendition = .cleaned
+    /// The chunk the model is reading now.
+    private(set) var cleaningIDs: Set<UUID> = []
+    /// A pass over everything left, from the button or after Stop, rather than the live trickle.
+    private(set) var isCleaningUp = false
 
     /// A new value per session, so a cancelled or superseded run can never write the transcript.
     @ObservationIgnored private var token = UUID()
@@ -43,6 +49,13 @@ final class LiveTranscriptCoordinator {
     @ObservationIgnored private var stopTask: Task<Void, Never>?
     @ObservationIgnored private var closeTask: Task<Void, Never>?
     @ObservationIgnored private var showsProgress = false
+    @ObservationIgnored private var cleanupTask: Task<Void, Never>?
+    /// Replaced on every cancel, so a worker that was let go can never apply text.
+    @ObservationIgnored private var cleanupGeneration = UUID()
+    /// Set by a session's first failure, which ends cleaning while recording for that session.
+    @ObservationIgnored private var cleanupFailed = false
+    /// Recorded time of each speaker's latest result, which tells the planner a turn has paused.
+    @ObservationIgnored private var lastHeard: [TranscriptSpeaker: Duration] = [:]
 
     init(settings: AppSettings, appIndex: AppIndex, core: AppCore) {
         self.settings = settings
@@ -51,6 +64,13 @@ final class LiveTranscriptCoordinator {
     }
 
     var canExport: Bool { !transcript.isEmpty }
+
+    var offersCleanUp: Bool { settings.aiEnabled }
+
+    var canCleanUp: Bool {
+        settings.aiEnabled && transcript.hasUncleanedFinalText && !isCleaningUp
+            && phase != .starting && phase != .stopping
+    }
 
     /// Recorded time so far, or in all once stopped; nil before capture begins.
     func elapsed(at now: Date) -> Duration? {
@@ -141,10 +161,7 @@ final class LiveTranscriptCoordinator {
             core.showMessage("Live transcription doesn’t support this language.", tone: .danger)
             return
         }
-        transcript = LiveTranscript()
-        keptText = nil
-        startedAt = nil
-        duration = nil
+        resetSession()
         localeName = DictationLanguage.name(of: locale, in: .current)
         phase = .starting
         let downloads = await DictationTranscriber.status(of: locale) != .installed
@@ -181,6 +198,7 @@ final class LiveTranscriptCoordinator {
             ]
             phase = .recording
             window.show()
+            applyCleanupSettings()
         } catch {
             guard token == current else { return }
             discard()
@@ -215,6 +233,7 @@ final class LiveTranscriptCoordinator {
             do {
                 for try await event in transcriber.events {
                     guard let self, token == current else { return }
+                    lastHeard[speaker] = elapsed(at: Date()) ?? .zero
                     transcript.apply(
                         text: event.text, start: event.start + offset, isFinal: event.isFinal,
                         from: speaker)
@@ -258,14 +277,156 @@ final class LiveTranscriptCoordinator {
             releaseSession()
             stopTask = nil
             phase = .stopped
+            // Close asks about the text as it stands, so no pass may rewrite it meanwhile.
+            guard closeTask == nil, wantsLiveCleanupSetting, !cleanupFailed,
+                transcript.hasUncleanedFinalText
+            else { return }
+            isCleaningUp = true
+            wakeCleanup()
         }
+    }
+
+    // MARK: - AI cleanup
+
+    func toggleRendition() {
+        rendition = rendition == .cleaned ? .original : .cleaned
+    }
+
+    /// Cleans everything not yet cleaned, taking over from the live worker rather than racing it.
+    func cleanUp() {
+        guard canCleanUp else { return }
+        rendition = .cleaned
+        isCleaningUp = true
+        wakeCleanup()
+    }
+
+    /// Run from `AppCore`'s settings sinks and as recording begins; starts or stops live cleanup.
+    func applyCleanupSettings() {
+        guard settings.aiEnabled else {
+            cancelCleanup()
+            return
+        }
+        if wantsLiveCleanup {
+            if cleanupTask == nil { startCleanupWorker() }
+        } else if !isCleaningUp {
+            cancelCleanup()
+        }
+    }
+
+    private var wantsLiveCleanupSetting: Bool {
+        settings.liveTranscriptAutoCleanup && settings.aiEnabled
+    }
+
+    private var wantsLiveCleanup: Bool {
+        wantsLiveCleanupSetting && phase == .recording && !cleanupFailed
+    }
+
+    /// A worker mid-request reads the new flags at its next step; a sleeping one is restarted.
+    private func wakeCleanup() {
+        guard cleanupTask == nil || cleaningIDs.isEmpty else { return }
+        startCleanupWorker()
+    }
+
+    private func startCleanupWorker() {
+        cleanupTask?.cancel()
+        cleanupGeneration = UUID()
+        cleaningIDs = []
+        let (session, generation) = (token, cleanupGeneration)
+        cleanupTask = Task { [weak self] in
+            await self?.runCleanup(session: session, generation: generation)
+        }
+    }
+
+    private func cancelCleanup() {
+        cleanupTask?.cancel()
+        cleanupTask = nil
+        cleanupGeneration = UUID()
+        cleaningIDs = []
+        isCleaningUp = false
+    }
+
+    private func isCurrentCleanup(_ session: UUID, _ generation: UUID) -> Bool {
+        token == session && cleanupGeneration == generation
+    }
+
+    /// One chunk at a time; readiness is partly time, so an idle live worker polls the planner.
+    private func runCleanup(session: UUID, generation: UUID) async {
+        defer {
+            if cleanupGeneration == generation {
+                cleanupTask = nil
+                cleaningIDs = []
+                isCleaningUp = false
+            }
+        }
+        while isCurrentCleanup(session, generation), !Task.isCancelled {
+            let flush = isCleaningUp
+            guard flush || wantsLiveCleanup else { return }
+            let chunk = TranscriptCleanupPlanner.next(
+                in: transcript, now: elapsed(at: Date()) ?? .zero, lastHeard: lastHeard,
+                excluding: cleaningIDs, flush: flush)
+            if let chunk {
+                guard await clean(chunk, session: session, generation: generation) else { return }
+            } else if flush {
+                isCleaningUp = false
+            } else {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+        }
+    }
+
+    /// False when the worker must stop: it was let go, or the model failed.
+    private func clean(
+        _ chunk: TranscriptCleanupPlanner.Chunk, session: UUID, generation: UUID
+    ) async -> Bool {
+        switch chunk {
+        case .keep(let ids):
+            transcript.applyCleanup(rawText(of: ids), to: ids)
+            // A chunk the transcript refuses would be planned again at once, forever.
+            return ids.first.map { transcript.isCleaned($0) } ?? false
+        case .clean(let ids):
+            guard let first = ids.first,
+                let speaker = transcript.segments.first(where: { $0.id == first })?.speaker
+            else { return false }
+            let raw = rawText(of: ids)
+            cleaningIDs = Set(ids)
+            let context = TranscriptCleanupPrompt.context(before: ids, in: transcript)
+            do {
+                let provider = try core.liveTranscriptCleanupProvider()
+                let cleaned = try await TranscriptCleanupRunner.clean(
+                    passage: raw, speaker: speaker, context: context, using: provider)
+                guard isCurrentCleanup(session, generation) else { return false }
+                cleaningIDs = []
+                // An unusable reply stores the raw text, so the chunk is not asked for again.
+                transcript.applyCleanup(cleaned ?? raw, to: ids)
+                return true
+            } catch {
+                guard isCurrentCleanup(session, generation), !Task.isCancelled else { return false }
+                cleaningIDs = []
+                reportCleanupFailure(error)
+                return false
+            }
+        }
+    }
+
+    /// A full pass always says why it stopped; the live worker says so once per session.
+    private func reportCleanupFailure(_ error: any Error) {
+        if isCleaningUp || !cleanupFailed {
+            core.showMessage(error.localizedDescription, tone: .danger)
+        }
+        cleanupFailed = true
+    }
+
+    private func rawText(of ids: [UUID]) -> String {
+        let texts = Dictionary(
+            transcript.segments.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+        return ids.compactMap { texts[$0] }.joined(separator: " ")
     }
 
     // MARK: - The window
 
     func copy() {
         guard canExport else { return }
-        let text = transcript.plainText()
+        let text = transcript.plainText(rendition)
         guard Paster.copyPlainText(text) else {
             core.showMessage("Couldn’t copy the transcript", tone: .danger)
             return
@@ -277,9 +438,9 @@ final class LiveTranscriptCoordinator {
     /// Saves what is there now, even mid-recording; later words make it unsaved again.
     func save() {
         guard canExport, let startedAt else { return }
-        let text = transcript.plainText()
+        let text = transcript.plainText(rendition)
         let markdown = transcript.markdown(
-            startedAt: startedAt, duration: elapsed(at: Date()) ?? .zero)
+            startedAt: startedAt, duration: elapsed(at: Date()) ?? .zero, rendition: rendition)
         let panel = NSSavePanel()
         panel.nameFieldStringValue = LiveTranscript.fileName(startedAt: startedAt)
         panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
@@ -301,6 +462,7 @@ final class LiveTranscriptCoordinator {
         closeTask = Task { [weak self] in
             guard let self else { return }
             defer { closeTask = nil }
+            cancelCleanup()
             if phase == .starting { discard() }
             finishRecording()
             await stopTask?.value
@@ -324,8 +486,10 @@ final class LiveTranscriptCoordinator {
         discard()
     }
 
+    /// Either rendition counts as kept, since both carry every word that was said.
     private var hasUnkeptText: Bool {
-        !transcript.isEmpty && transcript.plainText() != keptText
+        !transcript.isEmpty && keptText != transcript.plainText(.original)
+            && keptText != transcript.plainText(.cleaned)
     }
 
     /// Stops everything at once, unfinished words included, and puts the window away empty.
@@ -343,12 +507,20 @@ final class LiveTranscriptCoordinator {
         releaseSession()
         hideProgress()
         window.hide()
+        resetSession()
+        localeName = nil
+        phase = .idle
+    }
+
+    private func resetSession() {
+        cancelCleanup()
         transcript = LiveTranscript()
         keptText = nil
         startedAt = nil
         duration = nil
-        localeName = nil
-        phase = .idle
+        rendition = .cleaned
+        cleanupFailed = false
+        lastHeard = [:]
     }
 
     private func releaseSession() {

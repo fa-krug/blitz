@@ -5,6 +5,10 @@ model from Quick AI's header or the AI Agent window's composer, and `AIChatCoord
 builds that chat's route through `AIProviderFactory` to stream an `AIRequest`.
 Chat is the first consumer and [Quick Actions](quick-actions.md) the second; the provider layer
 depends on neither, and Quick Actions carries its own route rather than borrowing this one.
+[Smart Reminder](reminders.md#smart-reminder) and
+[Live Transcript's cleanup](live-transcript.md#ai-cleanup) each have an optional model of their own
+that falls back to the default; `AISettingsStore.overrides` lists both, so a connection, model or
+route that goes away drops either choice the same way.
 
 Chat has two surfaces over one history, as Raycast's does. **Quick AI** is the palette screen: Tab
 from the launcher asks what you typed, and the answer appears in place. **AI Agent** is a window —
@@ -1338,9 +1342,9 @@ carries it with the switch off ([Plans](#plans)). The memory block is the same: 
 the chat's Use Memory are its switches ([Agent](agent.md#memory)).
 
 `mcpEnabled` and `mcpServers` are excluded for the reasons in [mcp.md](mcp.md). `aiConnections`,
-`aiDefaultModel`, `aiSmartReminderModel`, `aiSystemPrompt`, `aiSystemPromptEnabled` and `aiChoices`
-are deliberately excluded from settings backups. The first is meaningless without machine-local
-Keychain items; the two models name an external destination and must not silently redirect AI
+`aiDefaultModel`, `aiSmartReminderModel`, `aiLiveTranscriptCleanupModel`, `aiSystemPrompt`,
+`aiSystemPromptEnabled` and `aiChoices` are deliberately excluded from settings backups. The first
+is meaningless without machine-local Keychain items; the three models name an external destination and must not silently redirect AI
 traffic after an import; the next two are standing instructions and the switch that sends them, both
 of which change every answer and must not arrive on another Mac unread, and `aiChoices` changes the
 instructions every turn carries in the same way, though as an ordinary preference it has a
