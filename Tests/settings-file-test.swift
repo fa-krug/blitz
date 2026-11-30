@@ -58,7 +58,7 @@ struct SettingsFileTest {
             "ai.mcpEnabled", "mcp.enabled", "clipboard.textSearchEnabled", "ai.calendarAccess",
             "ai.remindersAccess", "ai.shellCommands", "ai.shellCommandsEnabled", "ai.agentRules",
             "ai.agent", "agent.rules",
-            "dictation.enabled", "dictation.microphone",
+            "dictation.enabled", "dictation.microphone", "liveTranscript.enabled",
             "fileSearch.screenshotTextSearch",
             "fileSearch.screenshotTextSearchEnabled"
         ]

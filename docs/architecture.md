@@ -32,6 +32,7 @@ Independently of the folder tree, every mature subsystem follows the same four l
 │ MeetingLink · MeetingEvent · UpcomingWindow · MeetingDay · MenuBarSummary  │
 │ AutoJoinPolicy · EventDraft ·                                              │
 │ Reminders/Model/* · Contacts/Model/* · Dictation/Model/* ·                 │
+│ LiveTranscript/Model/* ·                                                   │
 │ MenuSearch{Item,Shortcut,Query,Target} · MenuTreeNode ·                    │
 │ MenuSnapshotPolicy ·                                                       │
 │ WindowSwitch{Entry,Order,Query}                                            │
@@ -53,7 +54,8 @@ Independently of the folder tree, every mature subsystem follows the same four l
 │ AXMenuAccess · WindowZOrder · WindowSwitchSweep ·                          │
 │ AppleShortcutRunner · SettingsFileRepository · SettingsFileMonitor ·       │
 │ WindowManagementSettingsFile · DictationCapture · DictationTranscriber ·   │
-│ DictationAudioDucker · DictationCueRunner                                  │
+│ DictationAudioDucker · DictationCueRunner · MicrophoneStream ·             │
+│ SystemAudioStream · StreamingTranscriber                                   │
 └──────────────────────────────────┬─────────────────────────────────────────┘
                                    │ published through
 ┌─ OBSERVABLE STATE ───────────────▼─────────────────────────────────────────┐
@@ -199,6 +201,11 @@ Notes' optional item is an `NSStatusItem` too, owned by `NotesCoordinator`
   `DictationCoordinator` through `DictationPanelController`. It becomes key so Return and Escape
   reach it, while the app being dictated into stays active. See
   [features/dictation.md](features/dictation.md).
+- **The live transcript panel** — a titled, resizable, nonactivating `LiveTranscriptPanel` at
+  `.floating`, owned by `LiveTranscriptCoordinator` through `LiveTranscriptWindowController`. It is
+  ordered front without key and becomes key only once clicked, so the call it sits over keeps the
+  keyboard; the user owns its frame, which AppKit autosaves. See
+  [features/live-transcript.md](features/live-transcript.md).
 - **HUDs** are separate, because a dialog asks and a HUD reports: `MessageHUDController` (the pill) and
   `VolumeHUDController` (the level box), both over a shared `HUDPresenter` that owns the
   one-at-a-time, auto-dismiss and fade policy. See [ui.md](ui.md#dialogs--hud).
@@ -246,8 +253,8 @@ Blitz/
     PaletteRowIndex.swift   the flat selection index and its section/page maths — palette-owned
     Launcher/ Clipboard/ Calculator/ Calendar/ Reminders/ Contacts/ Camera/ Emoji/ Dictionary/
     FileSearch/ Screenshots/ MenuSearch/ WindowSwitcher/ Notes/ Quicklinks/ Snippets/ Dictation/
-    AppleShortcuts/ Uninstall/ SystemActions/ CustomCommands/ HotKeys/ TextInjection/
-    WindowManagement/ AI/ QuickActions/ MCP/ Backup/ Onboarding/ Updates/ Settings/
+    LiveTranscript/ AppleShortcuts/ Uninstall/ SystemActions/ CustomCommands/ HotKeys/
+    TextInjection/ WindowManagement/ AI/ QuickActions/ MCP/ Backup/ Onboarding/ Updates/ Settings/
     Extensions/
         Model/      pure — the harness inputs
         Service/    effects — stores, monitors, runners, AppKit glue

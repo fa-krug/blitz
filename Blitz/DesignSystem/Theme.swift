@@ -92,6 +92,9 @@ enum Theme {
         static let noteTitleInset: CGFloat = 120
         /// Nine points crowds the palette's 26-point corner, so Notes seats its lights further in.
         static let noteTrafficLightInset: CGFloat = 20
+        static let liveTranscriptWindow = CGSize(width: 420, height: 520)
+        /// Narrower and the centred status runs into the traffic lights and the action capsule.
+        static let liveTranscriptWindowMinimum = CGSize(width: 400, height: 240)
         /// Fraction of visible height above the palette's top edge; it grows downward.
         static let paletteTopMarginFraction: CGFloat = 0.18
         /// The search row; padded alike above and below, it is the compact bar's whole height.

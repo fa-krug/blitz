@@ -90,6 +90,7 @@ enum AppSettingsKey: String, CaseIterable {
     case dictationPlaysSounds = "dictationPlaysSounds"
     case dictationLiveInsertion = "dictationLiveInsertion"
     case dictationAdaptsCapitalization = "dictationAdaptsCapitalization"
+    case liveTranscriptEnabled = "liveTranscriptEnabled"
     case meetingBrowser = "meetingBrowser"
     case menuBarEvents = "menuBarEvents"
     case calendarMenuBarDisplay = "calendarMenuBarDisplay"

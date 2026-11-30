@@ -89,7 +89,7 @@ struct SettingsBackupTest {
             .snippetsEnabled, .extensionsEnabled, .calendarEnabled, .autoJoinMeetings,
             .cameraPreview, .quickActionsEnabled, .remindersEnabled, .contactsEnabled,
             .aiAgentRules, .aiCalendarAccess, .aiRemindersAccess, .aiShellCommands,
-            .quicklinkPrefersExistingTabs, .dictationEnabled
+            .quicklinkPrefersExistingTabs, .dictationEnabled, .liveTranscriptEnabled
         ] {
             check(
                 "\(key.rawValue) stays out of a backup",

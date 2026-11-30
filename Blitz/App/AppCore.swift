@@ -224,6 +224,8 @@ final class AppCore {
     @ObservationIgnored private(set) lazy var dictationCoordinator = DictationCoordinator(
         settings: settings, hotKeys: hotKeys, injector: textInjector,
         settingsCoordinator: settingsCoordinator, core: self)
+    @ObservationIgnored private(set) lazy var liveTranscriptCoordinator = LiveTranscriptCoordinator(
+        settings: settings, appIndex: appIndex, core: self)
     @ObservationIgnored private(set) lazy var quickActionCoordinator = QuickActionCoordinator(
         settings: settings, store: quickActionSettings, customActions: customQuickActions,
         injector: textInjector, appIndex: appIndex, hotKeys: hotKeys, favorites: favorites,
@@ -453,6 +455,7 @@ final class AppCore {
             dictationCoordinator.applyEnabled()
             // Unconditional: a crash mid-dictation leaves the output ducked, Dictation on or off.
             dictationCoordinator.recoverVolume()
+            liveTranscriptCoordinator.applyEnabled()
             SystemActionRunner.onAsyncFailure = { [weak self] id, failure in
                 self?.systemActionCoordinator.presentSystemActionFailure(id: id, failure: failure)
             }
@@ -625,6 +628,7 @@ final class AppCore {
         // Before the injector: a pending insertion must not outlive the session that made it.
         dictationCoordinator.prepareForTermination()
         textInjector.prepareForTermination()
+        liveTranscriptCoordinator.prepareForTermination()
         snippetListener.stop()
         snippetsStore.stop()
         aiChats.reset()
@@ -770,6 +774,9 @@ final class AppCore {
         track(
             { _ = $0.dictationEnabled }, reproject: { $0.dictationCoordinator.applyEnabled() })
         track({ _ = $0.dictationMode }, reproject: { $0.dictationCoordinator.applyMode() })
+        track(
+            { _ = $0.liveTranscriptEnabled },
+            reproject: { $0.liveTranscriptCoordinator.applyEnabled() })
         track(
             { _ = $0.dictationLanguage },
             reproject: {

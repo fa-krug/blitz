@@ -106,7 +106,9 @@ Most panes live in their feature's `Settings/` folder. The ones with no feature 
   ([palette.md](palette.md#the-compact-bar)).
 - **Permissions** — Accessibility, Calendars, Reminders, Contacts and Microphone. The statuses are
   read together in a `Task.detached`, because each is a round trip to TCC, and polled each second
-  while the pane is open, since nothing announces a grant made in System Settings.
+  while the pane is open, since nothing announces a grant made in System Settings. A last row, System
+  Audio Recording, only opens its System Settings page: no public API reads that grant (see
+  [live-transcript.md](live-transcript.md#permissions)).
 - **Navigation** — the switch for [Switch Windows and Search Menu Bar Items](navigation.md).
 
 ## Testing

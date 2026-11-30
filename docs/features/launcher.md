@@ -107,7 +107,7 @@ refreshes collapse into a single trailing scan.
 | title | the display name | the query read into Latin | yes |
 | alternate titles | the bundle's names in the user's other languages and English, a renamed bundle's file name, `CFBundleAlternateNames`, a snippet's keyword | the query as typed | yes |
 | subtitle | an extension's title, or a row's own subtitle in its place | the query read into Latin | yes |
-| keywords | the declared Info.plist name, an extension command's `keywords`, a meeting's calendar, and the title and subtitle joined both ways | the query read into Latin | no — they only make an entry appear |
+| keywords | the declared Info.plist name, an extension command's `keywords`, a built-in command's `CommandID.keywords`, a meeting's calendar, and the title and subtitle joined both ways | the query read into Latin | no — they only make an entry appear |
 
 An entry appears when the user's alias is an exact or prefix hit, or when any field passes the
 sensitivity — an alias that is neither counts as one more alternate title. Bundle identifiers and
@@ -651,6 +651,16 @@ Quicklinks. They represent collection actions rather than individual notes, so N
 is what keeps them out of Settings › Commands while they stay in the launcher's Commands section. See
 [notes.md](notes.md).
 
+## Live Transcript commands
+
+`CommandID.startLiveTranscript` and `.stopLiveTranscript` are projected together from
+`liveTranscriptEnabled` through `setCommandsVisible`, and then **listed one at a time** through
+`setCommandsListed`, following the session's phase, so the launcher never offers the one that would
+do nothing. Unlisting leaves a command enabled, so both global shortcuts keep working. They are the
+first built-in commands with `CommandID.keywords` — record, recording, transcribe, meeting, call —
+which `CommandCatalog` hands to `AppEntry` like an extension command's. See
+[live-transcript.md](live-transcript.md).
+
 ## Pane-owned commands
 
 `SettingsTab.ownedCommands` names, per pane, the commands that pane lists itself. `CommandID.owner`
@@ -660,8 +670,9 @@ and three places read it: `FeatureCommandsSection` draws the pane's rows from it
 category gate for it in both `isVisible` and `allowsHotKey`. Stamping the entry rather than sniffing its
 id is what keeps "which pane owns this" out of the entry-ID namespace.
 
-Fourteen panes own commands today — AI, Quick Actions, File Search, Notes, Snippets, Navigation,
-Window Management, Clipboard, Emoji, Calendar, Reminders, Contacts, Quicklinks and Extensions. What
+Fifteen panes own commands today — AI, Quick Actions, File Search, Notes, Snippets, Navigation,
+Window Management, Clipboard, Emoji, Calendar, Reminders, Contacts, Live Transcript, Quicklinks and
+Extensions. What
 is left in Settings › Commands is the set no feature switch governs: Calculator History, Open Camera,
 Scan QR Code, the three backup commands, Check for Updates, Show Welcome Tour, Blitz Settings, About and
 Quit.

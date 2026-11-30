@@ -76,7 +76,7 @@ Add a token rather than a magic number when introducing a new value.
 
 `AppSettings.interfaceSize` scales the palette and the surfaces that float with it — the ⌘K menu, the
 extension list panel, Quick Actions, dialogs and HUDs. Settings, Onboarding,
-Update, About and Notes never scale.
+Update, About, Notes and the live transcript panel never scale.
 
 `DesignSystem/InterfaceMetrics.swift` stores **only a scale** and derives every value from the `Theme`
 literal, so `Theme` stays the one place a number is written down. **In any view a scaled surface can
@@ -174,6 +174,10 @@ panel, the shortcut-recorder callout and the Notes switcher, and `menuRow` is de
 Notes adds `noteWindow 520×420` (opening size on a first run only), `noteWindowMinimum 320×220`,
 `noteTitlebar 44`, `noteTitleInset 120`, `noteEditorInset 16`, `noteSearchHeight 34`,
 `noteFooterHeight 28`, `noteGlyph 16`, `noteEmptyGlyph 28`, and `noteHeadingMenu 220×159`.
+
+The live transcript panel adds `liveTranscriptWindow 420×520` (opening size on a first run only) and
+`liveTranscriptWindowMinimum 400×240`, below which the centred status meets the traffic lights and
+the action capsule; everything else it draws with Notes' tokens.
 
 The AI Agent window adds `aiChatWindow 960×660` (opening size), `aiChatWindowMinimum 680×440`, a
 sidebar of `aiChatSidebarMinimum 240`–`aiChatSidebarMaximum 340`, `aiChatDetailMinimum 440`,
@@ -339,6 +343,35 @@ title. Its hover buttons are hidden from accessibility so those actions are anno
 
 ---
 
+## Live transcript panel
+
+Source: `Features/LiveTranscript/UI/`.
+
+A sibling of Notes, built from its parts. `LiveTranscriptPanel` is titled, resizable and
+non-activating, with the title hidden and the title bar transparent and without a separator, since
+`.automatic` draws a hairline the moment the transcript scrolls under it. The root is Notes' recipe —
+`panelScrim` → `GlassEffectView()` → the `panel` corner clip, the shadow recut on every show — and the
+traffic lights sit at `noteTrafficLightInset`, centred in the `noteTitlebar` band, zoom disabled.
+
+Unlike Notes, SwiftUI draws the whole band and it floats over the transcript: a drag region, the
+status centred on the window within `noteTitleInset`, and at the trailing edge the launcher's footer
+capsule (`BarButton`s, `isCompact`, around `noteGlyph` frames in `frosted(in: Capsule())`) holding
+Stop, Copy and Save. Hover labels are Blitz's `tooltip`, hung below, since an AppKit tooltip never
+shows while the app sits inactive behind the panel. The status reads in `Typography.bar`: a
+`colorDot` in `destructive` that pulses while recording (steady under Reduce Motion), the phase in
+`textPrimary`, the clock in monospaced `textSecondary`, and the language under them in `rowTrailing`
+`textTertiary`.
+
+The transcript starts below the band through `contentMargins`, ignores the safe area and fades
+under it through `edgeDissolve()`. Each speaker's run is one block, `Spacing.xl` apart: the label
+in `sectionHeader` — `primaryAction` for You, `textSecondary` for System — beside its timestamp in
+`rowTrailing` `textTertiary`, then the text in `rowTitle` with `chatLine` spacing, settled words in
+`noteText` and volatile ones in `textSecondary`. Text is selectable. With nothing transcribed the
+body is a `noteEmptyGlyph` waveform over the phase's message. See
+[features/live-transcript.md](features/live-transcript.md).
+
+---
+
 ## AI Agent window
 
 Source: `Features/AI/UI/AIChatSplitViewController.swift`, `AIChatDetailView.swift`.
@@ -391,9 +424,11 @@ the `ScrollView`, **before `.thinScrollbar()`** (so the scrollbar overlay stays 
 - Only masks when the list is scrollable; the edge stop stays transparent so rubber-band bounces still dissolve. A list that fits gets no mask.
 - The mask spans the scroll view's **full** frame (`.ignoresSafeArea()`) — otherwise the bars' safe-area insets shift the gradient onto at-rest rows.
 
-**Palette only.** Every one of its call sites is a palette screen, and the bands above are measured
-against the palette's bars. A Settings list underlaps nothing, so it uses `.overflowFade()` instead —
-and so does the Notes switcher, whose search row is a sibling in a `VStack`, not a floating bar.
+**Only under a floating bar.** Its call sites are the palette's screens and the live transcript
+panel's list, whose title band floats over it the way the palette's header does; the bands above
+are measured against the palette's bars. A Settings list underlaps nothing, so it uses
+`.overflowFade()` instead — and so does the Notes switcher, whose search row is a sibling in a
+`VStack`, not a floating bar.
 
 ---
 

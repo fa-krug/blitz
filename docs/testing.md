@@ -109,6 +109,7 @@ While iterating, run the harnesses for the area you touched; the full suite stil
 | system actions and dialogs | `system-action-test`, `volume-test`, `microphone-mute-test`, `dialog-draft-test`, `mac-tool-test` |
 | notes and snippets | `notes-*`, `snippets-test`, `personal-tool-test` |
 | dictation | `dictation-test`, plus `hotkey-test` for hold to talk and `settings-*` for its keys |
+| live transcript | `live-transcript-test`, plus `settings-*` for its consent key |
 | quicklinks, Apple Shortcuts, custom commands, uninstall | `quicklink-*`, `apple-shortcut-test`, `mac-tool-test`, `personal-tool-test`, `custom-command-test`, `uninstall-*` |
 | AI, the agent, Quick Actions and MCP | `ai-*`, `agent-policy-test`, `agent-wait-test`, `chat-markdown-test`, `syntax-highlight-test`, `codex-turn-test`, `installed-ai-test`, `apple-intelligence-test`, `shell-tool-test`, `file-tool-test`, `web-fetch-test`, `session-tool-test`, `mac-tool-test`, `personal-tool-test`, `memory-test`, `quick-action-test`, `text-diff-test`, `mcp-*` |
 | extensions and Raycast import | `ext-*`, `symbols-test`, `raycast-test` |
@@ -172,6 +173,7 @@ control it. Nothing checks that mechanically, so keep it when touching one:
 - `FileSearch/Model/` is handed the home directory rather than reading it
 - `Screenshots/Model/` is handed the home directory, the capture location and the filesystem's
   answers rather than reading them
+- `LiveTranscript/Model/` takes the time zone its exports print in
 
 ## Build checks
 
@@ -576,7 +578,8 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
   both save ✦J, never F18 or ⌃J, and a quick Hyper+J leaves Caps Lock off
 - Every binding survives quit and relaunch
 - `Enable Commands` off leaves every pane-owned command listed, searchable and firing — Notes,
-  Clipboard, Emoji, File Search, Snippets, Quicklinks, Calendar, AI and the two layout commands
+  Clipboard, Emoji, File Search, Snippets, Quicklinks, Calendar, Live Transcript, AI and the two
+  layout commands
 - With Spotlight on ⌘Space, onboarding's **Use ⌘Space** opens the guide; turning off "Show Spotlight
   search" in System Settings and clicking back binds ⌘Space with a checkmark, no recording needed.
   With Spotlight already off, the button binds at once
@@ -895,6 +898,29 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
   it, a plain-text or `WIFI:` code offers only Copy, and either action closes the panel
 - Aiming at a second code replaces the first; closing a scan and opening Open Camera inside the close
   animation leaves no camera light behind once both panels are gone
+
+### Live Transcript
+
+- Turning Live Transcript on asks with Blitz's dialog first, then for the microphone if it was never
+  decided; dismissing either leaves it off. With it off, neither command is in the launcher and both
+  shortcuts do nothing
+- The launcher lists Start Live Transcript while nothing runs and Stop Live Transcript while one
+  does, never both; `meeting` and `transcribe` find whichever is listed. Each one's shortcut works
+  at any time, and Stop with nothing running says so in the HUD
+- The first Start raises the System Audio Recording prompt. Granted, a video playing in a browser is
+  transcribed as System; denied, only You appears and no error is shown
+- In a call on speakers, the far side appears as System and not again as You
+- With the panel up over another app, typing still goes to that app, and Escape and ⌘S do nothing
+  to the panel; after a click on the panel, Escape closes it and ⌘S opens the save panel
+- With a Dictation language whose model is not downloaded, Start shows the download pill, and its
+  cancel leaves nothing running
+- Stop finalizes the dimmed words and leaves the panel open on Stopped with the clock frozen; Copy
+  puts `[hh:mm:ss] You: …` lines in clipboard history; Save writes `Transcript <date> <time>.md`
+- Closing with unsaved text, or Start with unsaved text, asks first; after a Copy or Save it does not,
+  until new words arrive. Turning the feature off mid-recording closes the panel without asking
+- Scrolling up stops the list following new words; scrolling back to the end resumes it
+- Quitting mid-recording turns the microphone indicator off with the app
+- Export with Live Transcript on, import onto a clean profile: it comes back **off**
 
 ### Reminders
 

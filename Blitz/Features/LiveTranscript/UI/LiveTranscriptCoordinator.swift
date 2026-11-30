@@ -1,0 +1,367 @@
+import AppKit
+import UniformTypeIdentifiers
+
+/// Owns Live Transcript: the consent gate, one recording at a time, and the window showing it.
+@MainActor
+@Observable
+final class LiveTranscriptCoordinator {
+    enum Phase {
+        case idle, starting, recording, stopping, stopped
+
+        /// Capturing or about to, which is when Stop rather than Start is the command on offer.
+        var isActive: Bool { self == .starting || self == .recording }
+    }
+
+    private let settings: AppSettings
+    private let appIndex: AppIndex
+    /// Dialogs and the HUD, so both stay owned by `AppCore`.
+    private unowned let core: AppCore
+    @ObservationIgnored private lazy var window = LiveTranscriptWindowController(coordinator: self)
+
+    private(set) var phase: Phase = .idle {
+        didSet { applyListed() }
+    }
+    private(set) var transcript = LiveTranscript()
+    /// When capture began; every timestamp in the transcript counts from here.
+    private(set) var startedAt: Date?
+    /// Set as capture ends, so the window's clock stops with it.
+    private(set) var duration: Duration?
+    /// The language being transcribed, as the reader's own language names it.
+    private(set) var localeName: String?
+
+    /// A new value per session, so a cancelled or superseded run can never write the transcript.
+    @ObservationIgnored private var token = UUID()
+    /// What was last copied or saved, so closing asks only when something would be lost.
+    @ObservationIgnored private var keptText: String?
+    @ObservationIgnored private var you: StreamingTranscriber?
+    @ObservationIgnored private var system: StreamingTranscriber?
+    @ObservationIgnored private var microphone: MicrophoneStream?
+    @ObservationIgnored private var systemAudio: SystemAudioStream?
+    @ObservationIgnored private var readers: [Task<Void, Never>] = []
+    @ObservationIgnored private var enableTask: Task<Void, Never>?
+    @ObservationIgnored private var startTask: Task<Void, Never>?
+    @ObservationIgnored private var stopTask: Task<Void, Never>?
+    @ObservationIgnored private var closeTask: Task<Void, Never>?
+    @ObservationIgnored private var showsProgress = false
+
+    init(settings: AppSettings, appIndex: AppIndex, core: AppCore) {
+        self.settings = settings
+        self.appIndex = appIndex
+        self.core = core
+    }
+
+    var canExport: Bool { !transcript.isEmpty }
+
+    /// Recorded time so far, or in all once stopped; nil before capture begins.
+    func elapsed(at now: Date) -> Duration? {
+        duration ?? startedAt.map { .seconds(max(0, now.timeIntervalSince($0))) }
+    }
+
+    // MARK: - Feature switch
+
+    /// The switch funnels here, because turning it on is consent to the microphone and system audio.
+    func setEnabled(_ enabled: Bool) {
+        guard enabled else {
+            enableTask?.cancel()
+            enableTask = nil
+            guard settings.liveTranscriptEnabled else { return }
+            settings.liveTranscriptEnabled = false
+            return
+        }
+        guard !settings.liveTranscriptEnabled, enableTask == nil else { return }
+        NSApp.activateOverFrontmost()
+        enableTask = Task { [weak self] in
+            guard let self else { return }
+            defer { enableTask = nil }
+            guard
+                await core.confirm(
+                    title: "Enable Live Transcript?",
+                    message:
+                        "Blitz records your microphone and system audio only while a live "
+                        + "transcript runs, and transcribes them on this Mac with Apple’s speech "
+                        + "model. Audio stays in memory, and nothing is saved unless you save it.",
+                    symbol: "waveform.badge.mic", confirmTitle: "Continue", tone: .neutral,
+                    confirmRole: .standard),
+                !Task.isCancelled
+            else { return }
+            guard await Permissions.requestMicrophoneAccess(), !Task.isCancelled else {
+                core.showMessage("Allow Blitz to use the microphone in System Settings", tone: .danger)
+                return
+            }
+            settings.liveTranscriptEnabled = true
+        }
+    }
+
+    /// Run from `AppCore`'s settings sink, so Settings and settings.json take the same path.
+    func applyEnabled() {
+        appIndex.setCommandsVisible(
+            [.startLiveTranscript, .stopLiveTranscript], settings.liveTranscriptEnabled)
+        applyListed()
+        guard !settings.liveTranscriptEnabled else { return }
+        discard()
+    }
+
+    /// Start and Stop are one command at a time, so the launcher never offers the one that no-ops.
+    private func applyListed() {
+        let active = phase.isActive
+        appIndex.setCommandsListed([.startLiveTranscript], !active)
+        appIndex.setCommandsListed([.stopLiveTranscript], active)
+    }
+
+    // MARK: - Sessions
+
+    func start() {
+        guard settings.liveTranscriptEnabled, phase == .idle || phase == .stopped, startTask == nil,
+            closeTask == nil
+        else { return }
+        token = UUID()
+        let current = token
+        startTask = Task { [weak self] in
+            await self?.begin(current)
+            guard let self, token == current else { return }
+            startTask = nil
+        }
+    }
+
+    private func begin(_ current: UUID) async {
+        if hasUnkeptText {
+            window.show()
+            guard
+                await core.confirm(
+                    title: "Discard transcript?",
+                    message: "The last transcript hasn’t been copied or saved.",
+                    symbol: "waveform.badge.mic", confirmTitle: "Discard"),
+                token == current
+            else { return }
+        }
+        guard await microphoneGranted(), token == current else { return }
+        let locale = await DictationTranscriber.locale(choice: settings.dictationLanguage)
+        guard token == current else { return }
+        guard let locale else {
+            core.showMessage("Live transcription doesn’t support this language.", tone: .danger)
+            return
+        }
+        transcript = LiveTranscript()
+        keptText = nil
+        startedAt = nil
+        duration = nil
+        localeName = DictationLanguage.name(of: locale, in: .current)
+        phase = .starting
+        let downloads = await DictationTranscriber.status(of: locale) != .installed
+        guard token == current else { return }
+        if downloads {
+            showsProgress = true
+            core.showProgress("Downloading speech model…") { [weak self] in
+                guard let self, token == current else { return }
+                showsProgress = false
+                discard()
+            }
+        }
+        let you = StreamingTranscriber()
+        let system = StreamingTranscriber()
+        let microphone = MicrophoneStream { [you] in you.append($0) }
+        let systemAudio = SystemAudioStream { [system] in system.append($0) }
+        (self.you, self.system, self.microphone, self.systemAudio) = (you, system, microphone, systemAudio)
+        do {
+            // Both models are ready before any audio flows, so neither source queues a backlog.
+            try await you.start(locale: locale)
+            try await system.start(locale: locale)
+            guard token == current else { return }
+            hideProgress()
+            try microphone.start()
+            let began = Date()
+            try await systemAudio.start()
+            guard token == current else { return }
+            // Each analyzer counts from its own first buffer; the tap's starts a moment later.
+            let systemOffset = Duration.seconds(Date().timeIntervalSince(began))
+            startedAt = began
+            readers = [
+                read(you, as: .you, offset: .zero, token: current),
+                read(system, as: .system, offset: systemOffset, token: current)
+            ]
+            phase = .recording
+            window.show()
+        } catch {
+            guard token == current else { return }
+            discard()
+            if !(error is CancellationError) {
+                core.showMessage(error.localizedDescription, tone: .danger)
+            }
+        }
+    }
+
+    /// Asked for only if Dictation never did; a refusal points at System Settings.
+    private func microphoneGranted() async -> Bool {
+        switch Permissions.microphoneAccess() {
+        case .granted: return true
+        case .notDetermined: if await Permissions.requestMicrophoneAccess() { return true }
+        case .denied: break
+        }
+        if await core.reportFailure(
+            title: "Microphone access is off",
+            message: "Allow Blitz to use the microphone in Privacy & Security to record a transcript.",
+            symbol: "mic", recovery: "Open System Settings…")
+        {
+            Permissions.openMicrophoneSettings()
+        }
+        return false
+    }
+
+    private func read(
+        _ transcriber: StreamingTranscriber, as speaker: TranscriptSpeaker, offset: Duration,
+        token current: UUID
+    ) -> Task<Void, Never> {
+        Task { [weak self] in
+            do {
+                for try await event in transcriber.events {
+                    guard let self, token == current else { return }
+                    transcript.apply(
+                        text: event.text, start: event.start + offset, isFinal: event.isFinal,
+                        from: speaker)
+                }
+            } catch {
+                guard let self, token == current, phase == .recording else { return }
+                finishRecording()
+                core.showMessage(error.localizedDescription, tone: .danger)
+            }
+        }
+    }
+
+    /// The launcher's Stop command: the text so far is finalized and the window stays open.
+    func stop() {
+        switch phase {
+        case .starting: discard()
+        case .recording: finishRecording()
+        case .idle, .stopping, .stopped:
+            core.showMessage("No live transcript is running", tone: .neutral)
+        }
+    }
+
+    private func finishRecording() {
+        guard phase == .recording else { return }
+        duration = elapsed(at: Date())
+        phase = .stopping
+        let current = token
+        let (you, system, microphone, systemAudio) = (you, system, microphone, systemAudio)
+        let readers = readers
+        stopTask = Task { [weak self] in
+            microphone?.stop()
+            await systemAudio?.stop()
+            if let you, let system {
+                async let youFinished: Void = you.finish()
+                async let systemFinished: Void = system.finish()
+                _ = await (youFinished, systemFinished)
+            }
+            for reader in readers { await reader.value }
+            guard let self, token == current else { return }
+            transcript.dropVolatile()
+            releaseSession()
+            stopTask = nil
+            phase = .stopped
+        }
+    }
+
+    // MARK: - The window
+
+    func copy() {
+        guard canExport else { return }
+        let text = transcript.plainText()
+        guard Paster.copyPlainText(text) else {
+            core.showMessage("Couldn’t copy the transcript", tone: .danger)
+            return
+        }
+        keptText = text
+        core.showMessage("Transcript copied")
+    }
+
+    /// Saves what is there now, even mid-recording; later words make it unsaved again.
+    func save() {
+        guard canExport, let startedAt else { return }
+        let text = transcript.plainText()
+        let markdown = transcript.markdown(
+            startedAt: startedAt, duration: elapsed(at: Date()) ?? .zero)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = LiveTranscript.fileName(startedAt: startedAt)
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        NSApp.activateOverFrontmost()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try Data(markdown.utf8).write(to: url, options: .atomic)
+        } catch {
+            core.showMessage("The transcript could not be saved.", tone: .danger)
+            return
+        }
+        keptText = text
+        core.showMessage("Transcript saved")
+    }
+
+    /// The close button, ⌘W and Escape: a running transcript is finished first, then kept or let go.
+    func close() {
+        guard closeTask == nil else { return }
+        closeTask = Task { [weak self] in
+            guard let self else { return }
+            defer { closeTask = nil }
+            if phase == .starting { discard() }
+            finishRecording()
+            await stopTask?.value
+            if hasUnkeptText {
+                guard
+                    await core.confirm(
+                        title: "Discard transcript?",
+                        message: "It hasn’t been copied or saved.",
+                        symbol: "waveform.badge.mic", confirmTitle: "Discard")
+                else { return }
+            }
+            discard()
+        }
+    }
+
+    // MARK: - Teardown
+
+    /// Quitting mid-recording drops the text; the tap and its private device die with the process.
+    func prepareForTermination() {
+        enableTask?.cancel()
+        discard()
+    }
+
+    private var hasUnkeptText: Bool {
+        !transcript.isEmpty && transcript.plainText() != keptText
+    }
+
+    /// Stops everything at once, unfinished words included, and puts the window away empty.
+    private func discard() {
+        token = UUID()
+        startTask?.cancel()
+        startTask = nil
+        stopTask?.cancel()
+        stopTask = nil
+        for reader in readers { reader.cancel() }
+        microphone?.stop()
+        you?.cancel()
+        system?.cancel()
+        if let systemAudio { Task { await systemAudio.stop() } }
+        releaseSession()
+        hideProgress()
+        window.hide()
+        transcript = LiveTranscript()
+        keptText = nil
+        startedAt = nil
+        duration = nil
+        localeName = nil
+        phase = .idle
+    }
+
+    private func releaseSession() {
+        you = nil
+        system = nil
+        microphone = nil
+        systemAudio = nil
+        readers = []
+    }
+
+    private func hideProgress() {
+        guard showsProgress else { return }
+        showsProgress = false
+        core.hideProgress()
+    }
+}

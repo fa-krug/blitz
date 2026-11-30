@@ -28,11 +28,13 @@ is replaced outright by the system's on-device speech model.
   nor a file can arm a recording shortcut. The chosen microphone stays out of both too, as machine
   state. The other preferences — mode, language, destination, sounds, live insertion, capitalization
   — are ordinary and travel in both.
-- **Microphone status is read, never prompted on display.** The Permissions pane and the Dictation
-  pane show it; only a user action asks (`Permissions.requestMicrophoneAccess`). Speech recognition
-  authorization is not needed: `SpeechTranscriber` runs on device and works with
-  `SFSpeechRecognizer.authorizationStatus()` still `.notDetermined`, so Blitz declares only
-  `NSMicrophoneUsageDescription` and `com.apple.security.device.audio-input`.
+- **Microphone status is read, never prompted on display.** The Permissions, Dictation and
+  [Live Transcript](live-transcript.md) panes show it; only a user action asks
+  (`Permissions.requestMicrophoneAccess`). The grant and its usage string are shared with Live
+  Transcript, so the string names both. Speech recognition authorization is not needed:
+  `SpeechTranscriber` runs on device and works with `SFSpeechRecognizer.authorizationStatus()` still
+  `.notDetermined`, so Dictation needs only `NSMicrophoneUsageDescription` and
+  `com.apple.security.device.audio-input`.
 - **`HotKeyAction.dictation` uses the shared recorder and conflict rules.** Toggle mode accepts any
   binding; hold to talk accepts a Carbon chord or one physical modifier, Globe included (see
   [hotkeys.md](hotkeys.md#hold-to-talk)). Carbon's key-up or the modifier tap's release ends a held
@@ -59,6 +61,9 @@ is replaced outright by the system's on-device speech model.
   button with progress, and a session that starts without the model starts the download at once and
   waits for it before transcribing. Reserved locales are capped by macOS, so switching language
   releases the oldest reservation first.
+- **The language is shared.** Live Transcript transcribes in `dictationLanguage` through the same
+  `DictationTranscriber.locale(choice:)`, `status(of:)` and `installation(for:)`, so changing it
+  here changes both, and a model downloaded for one serves the other.
 - **Live insertion is off by default.** While on, every two seconds the coordinator looks for a
   pause, or eight seconds of unbroken speech, cuts near the quietest moment, re-transcribes a
   two-second overlap anchored on a quiet spot and drops the repeated words

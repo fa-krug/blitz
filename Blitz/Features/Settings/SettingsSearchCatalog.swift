@@ -108,8 +108,8 @@ enum SettingsSearchCatalog {
 
     static let entries: [SettingsSearchEntry] =
         general + appearance + hyperKey + applications + systemSettings + systemActions + commands
-        + quicklinks + appleShortcuts + fallbacks + clipboard + snippets + dictation + fileSearch
-        + windowManagement + navigation + notes + calendar + reminders + contacts + emoji + ai
+        + quicklinks + appleShortcuts + fallbacks + clipboard + snippets + dictation + liveTranscript
+        + fileSearch + windowManagement + navigation + notes + calendar + reminders + contacts + emoji + ai
         + agent + agentRules + agentMemory + aiProviders + mcpServers + quickActions + extensions
         + permissions + backup + about
 
@@ -572,6 +572,18 @@ enum SettingsSearchCatalog {
             keywords: ["uppercase", "lowercase", "sentence", "spacing"])
     ]
 
+    private static let liveTranscript: [SettingsSearchEntry] = [
+        .init(
+            pane: .liveTranscript,
+            keywords: ["record", "meeting", "call", "transcribe", "system audio", "captions"]),
+        .init(
+            .liveTranscriptLiveTranscript, "Enable Live Transcript",
+            keywords: ["microphone", "system audio", "permission", "record"]),
+        .init(
+            group: .liveTranscriptCommands, "Live Transcript commands",
+            keywords: ["shortcut", "launcher", "start", "stop"])
+    ]
+
     private static let navigation: [SettingsSearchEntry] = [
         .init(
             pane: .navigation,
@@ -841,7 +853,10 @@ enum SettingsSearchCatalog {
             keywords: ["address book", "people", "privacy", "grant"]),
         .init(
             .permissionsMicrophone, "Microphone",
-            keywords: ["dictation", "voice", "audio", "privacy", "grant"])
+            keywords: ["dictation", "voice", "audio", "privacy", "grant"]),
+        .init(
+            .permissionsSystemAudio, "System Audio Recording",
+            keywords: ["live transcript", "audio capture", "sound", "privacy", "grant"])
     ]
 
     private static let backup: [SettingsSearchEntry] = [

@@ -203,6 +203,25 @@ struct PermissionsSettingsView: View {
             } header: {
                 SettingsSectionHeader(.permissionsMicrophone)
             }
+
+            Section {
+                LabeledContent {
+                    Button("Open…") { Permissions.openSystemAudioSettings() }
+                        .help("Opens Privacy & Security › Screen & System Audio Recording.")
+                } label: {
+                    HStack(spacing: Theme.Spacing.lg) {
+                        PermissionSettingsIcon(
+                            path: "/System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex")
+                        VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
+                            SettingsRowTitle(.permissionsSystemAudio, "System Audio Recording")
+                            Text("Hears the other side of a call while a live transcript runs.")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                SettingsSectionHeader(.permissionsSystemAudio)
+            }
         }
         .formStyle(.grouped)
         .settingsScrollTarget(.permissions)

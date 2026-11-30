@@ -50,6 +50,7 @@ struct SettingsDetailView: View {
         case .notes: NotesSettingsView()
         case .snippets: SnippetsSettingsView()
         case .dictation: DictationSettingsView()
+        case .liveTranscript: LiveTranscriptSettingsView()
         case .navigation: NavigationSettingsView()
         case .windowManagement: WindowManagementSettingsView()
         case .clipboard: ClipboardSettingsView()

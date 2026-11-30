@@ -536,6 +536,11 @@ final class AppSettings {
         }
     }
 
+    /// Doubles as microphone and system-audio consent, so only Live Transcript may write it.
+    var liveTranscriptEnabled: Bool {
+        didSet { defaults.set(liveTranscriptEnabled, forKey: Key.liveTranscriptEnabled.rawValue) }
+    }
+
     var calendarShowInLauncher: Bool {
         didSet {
             defaults.set(calendarShowInLauncher, forKey: Key.calendarShowInLauncher.rawValue)
@@ -866,6 +871,7 @@ final class AppSettings {
         dictationAdaptsCapitalization =
             defaults.object(forKey: Key.dictationAdaptsCapitalization.rawValue) == nil
             || defaults.bool(forKey: Key.dictationAdaptsCapitalization.rawValue)
+        liveTranscriptEnabled = defaults.bool(forKey: Key.liveTranscriptEnabled.rawValue)
         calendarShowInLauncher =
             defaults.object(forKey: Key.calendarShowInLauncher.rawValue) == nil
             || defaults.bool(forKey: Key.calendarShowInLauncher.rawValue)

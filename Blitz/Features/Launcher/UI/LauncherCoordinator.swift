@@ -236,6 +236,12 @@ final class LauncherCoordinator {
         case .scanQRCode:
             dismissPalette()
             Task { await core.cameraCoordinator.show(.scan) }
+        case .startLiveTranscript:
+            dismissPalette()
+            core.liveTranscriptCoordinator.start()
+        case .stopLiveTranscript:
+            dismissPalette()
+            core.liveTranscriptCoordinator.stop()
         case .define:
             core.dictionaryCoordinator.show()
         case .extensionStore:

@@ -466,6 +466,10 @@ run dictation-test         Blitz/Features/Dictation/Model/*.swift \
                            Blitz/Features/Settings/AppSettingsKey.swift \
                            Blitz/Features/Settings/Model/SettingsFileKey.swift \
                            Blitz/Features/Backup/Model/SettingsBackupCoverage.swift
+run live-transcript-test   Blitz/Features/LiveTranscript/Model/*.swift \
+                           Blitz/Features/Settings/AppSettingsKey.swift \
+                           Blitz/Features/Settings/Model/SettingsFileKey.swift \
+                           Blitz/Features/Backup/Model/SettingsBackupCoverage.swift
 run hid-key-mapping-test   Blitz/Features/HotKeys/Model/HIDKeyMapping.swift
 run hotkey-test            Blitz/Features/HotKeys/Model/DoubleTapModifier.swift \
                            Blitz/Features/HotKeys/Model/DoubleTapDetector.swift \

@@ -120,6 +120,9 @@ enum SettingsBackupCoverage {
             + "does; an import must not switch that on.",
         AppSettingsKey.dictationMicrophone.rawValue:
             "Names an audio input on this Mac; the one a backup lands on may not have it.",
+        AppSettingsKey.liveTranscriptEnabled.rawValue:
+            "Doubles as consent to record the microphone and system audio; an import must not "
+            + "grant that.",
         AppSettingsKey.autoJoinMeetings.rawValue:
             "Arms the app to open meeting links unattended; an import must not switch that on.",
         AppSettingsKey.cameraPreview.rawValue:

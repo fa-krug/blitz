@@ -81,6 +81,9 @@ extension SettingsAnchor {
     static let dictationLanguage = Self(tab: .dictation, title: "Language")
     static let dictationOutput = Self(tab: .dictation, title: "Output")
 
+    static let liveTranscriptLiveTranscript = Self(tab: .liveTranscript, title: "Live Transcript")
+    static let liveTranscriptCommands = Self(tab: .liveTranscript, title: "Commands")
+
     static let navigationNavigation = Self(tab: .navigation, title: "Navigation")
     static let navigationCommands = Self(tab: .navigation, title: "Commands")
     static let navigationMenuSearch = Self(tab: .navigation, title: "Search Menu Bar Items")
@@ -131,6 +134,7 @@ extension SettingsAnchor {
     static let permissionsReminders = Self(tab: .permissions, title: "Reminders")
     static let permissionsContacts = Self(tab: .permissions, title: "Contacts")
     static let permissionsMicrophone = Self(tab: .permissions, title: "Microphone")
+    static let permissionsSystemAudio = Self(tab: .permissions, title: "System Audio Recording")
 
     static let backupExport = Self(tab: .backup, title: "Export")
     static let backupImport = Self(tab: .backup, title: "Import")
@@ -158,6 +162,7 @@ extension SettingsAnchor {
         case .calendar: return .calendarCommands
         case .reminders: return .remindersCommands
         case .contacts: return .contactsCommands
+        case .liveTranscript: return .liveTranscriptCommands
         case .extensions: return .extensionsCommands
         case .general, .appearance, .hyperKey, .applications, .systemSettings, .systemActions,
             .commands, .appleShortcuts, .fallbacks, .dictation, .agent, .agentRules, .agentMemory,

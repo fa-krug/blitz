@@ -19,6 +19,8 @@ enum CommandID: String, CaseIterable, Sendable {
     case switchWindowsBackwards = "command:switch-windows-backwards"
     case openCamera = "command:open-camera"
     case scanQRCode = "command:scan-qr-code"
+    case startLiveTranscript = "command:start-live-transcript"
+    case stopLiveTranscript = "command:stop-live-transcript"
     case openInBrowser = "command:open-in-browser"
     case createQuicklinkFromURL = "command:create-quicklink-from-url"
     case runShellCommand = "command:run-shell-command"
@@ -98,6 +100,8 @@ enum CommandID: String, CaseIterable, Sendable {
         case .switchWindowsBackwards: return "Switch Windows Backwards"
         case .openCamera: return "Open Camera"
         case .scanQRCode: return "Scan QR Code"
+        case .startLiveTranscript: return "Start Live Transcript"
+        case .stopLiveTranscript: return "Stop Live Transcript"
         case .openInBrowser: return "Open in Browser"
         case .createQuicklinkFromURL: return "Create Quicklink"
         case .runShellCommand: return "Run Shell Command"
@@ -156,6 +160,8 @@ enum CommandID: String, CaseIterable, Sendable {
         case .switchWindows, .switchWindowsBackwards: return "macwindow.on.rectangle"
         case .openCamera: return "camera"
         case .scanQRCode: return "qrcode.viewfinder"
+        case .startLiveTranscript: return "waveform.badge.mic"
+        case .stopLiveTranscript: return "stop.circle"
         case .openInBrowser: return "globe"
         case .runShellCommand: return "terminal"
         case .searchWeb: return "magnifyingglass.circle"
@@ -220,6 +226,15 @@ enum CommandID: String, CaseIterable, Sendable {
         switch self {
         case .quickAI: ["ai"]
         case .aiChat: ["chat", "agent"]
+        default: []
+        }
+    }
+
+    /// Found by, never ranked by: the words for what a command is for that its name leaves out.
+    var keywords: [String] {
+        switch self {
+        case .startLiveTranscript, .stopLiveTranscript:
+            ["record", "recording", "transcribe", "meeting", "call"]
         default: []
         }
     }
