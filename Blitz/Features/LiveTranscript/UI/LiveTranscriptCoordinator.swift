@@ -45,6 +45,7 @@ final class LiveTranscriptCoordinator {
     @ObservationIgnored private var microphone: MicrophoneStream?
     @ObservationIgnored private var systemAudio: SystemAudioStream?
     @ObservationIgnored private var diarizer: SpeakerDiarizer?
+    @ObservationIgnored private var echoCancelling: EchoCancellingStream?
     @ObservationIgnored private var readers: [Task<Void, Never>] = []
     @ObservationIgnored private var enableTask: Task<Void, Never>?
     @ObservationIgnored private var startTask: Task<Void, Never>?
@@ -191,13 +192,17 @@ final class LiveTranscriptCoordinator {
         let you = makeTranscriber(for: engine, hint: languageHint)
         let system = makeTranscriber(for: engine, hint: languageHint)
         let diarizer = SpeakerDiarizer()
-        let microphone = MicrophoneStream { [you] in you.append($0) }
-        let systemAudio = SystemAudioStream { [system, diarizer] in
+        // On speakers the microphone hears the call too; the tap says exactly what was played.
+        let echoCancelling = EchoCancellingStream { [you] in you.append($0) }
+        let microphone = MicrophoneStream { [echoCancelling] in echoCancelling.appendNear($0) }
+        let systemAudio = SystemAudioStream { [system, diarizer, echoCancelling] in
             system.append($0)
             diarizer.append($0)
+            echoCancelling.appendFar($0)
         }
         (self.you, self.system, self.microphone, self.systemAudio) = (you, system, microphone, systemAudio)
         self.diarizer = diarizer
+        self.echoCancelling = echoCancelling
         diarizer.onMerge = { [weak self] from, into in
             guard let self, token == current else { return }
             transcript.relabel(participant: from, as: into)
@@ -209,6 +214,7 @@ final class LiveTranscriptCoordinator {
             guard token == current else { return }
             hideProgress()
             diarizer.start()
+            echoCancelling.start()
             try microphone.start()
             let began = Date()
             try await systemAudio.start()
@@ -321,10 +327,11 @@ final class LiveTranscriptCoordinator {
         phase = .stopping
         let current = token
         let (you, system, microphone, systemAudio) = (you, system, microphone, systemAudio)
-        let (diarizer, readers) = (diarizer, readers)
+        let (diarizer, readers, echoCancelling) = (diarizer, readers, echoCancelling)
         stopTask = Task { [weak self] in
             microphone?.stop()
             await systemAudio?.stop()
+            await echoCancelling?.finish()
             if let you, let system {
                 async let youFinished: Void = you.finish()
                 async let systemFinished: Void = system.finish()
@@ -565,6 +572,7 @@ final class LiveTranscriptCoordinator {
         you?.cancel()
         system?.cancel()
         diarizer?.cancel()
+        echoCancelling?.cancel()
         if let systemAudio { Task { await systemAudio.stop() } }
         releaseSession()
         hideProgress()
@@ -591,6 +599,7 @@ final class LiveTranscriptCoordinator {
         microphone = nil
         systemAudio = nil
         diarizer = nil
+        echoCancelling = nil
         readers = []
     }
 

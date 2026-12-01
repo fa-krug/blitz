@@ -1,5 +1,6 @@
 // Live Transcript's merging, echoes, participants, exports, consent key, AI cleanup and chunking.
 
+import Accelerate
 import Foundation
 
 @main
@@ -40,6 +41,7 @@ struct LiveTranscriptTest {
         voiceWindows()
         clustering()
         voiceFeatures()
+        echoCancelling()
         chunkSilence()
         chunkCuts()
         chunkPreviews()
@@ -923,6 +925,76 @@ struct LiveTranscriptTest {
         var pending = started()
         _ = pending.add(VoiceWindow(index: 3, voice: high))
         check("finishing settles a waiting window", pending.finish() == [.assigned(window: 3, speaker: 0)])
+    }
+
+    // MARK: - Echo cancelling
+
+    /// Runs the tap and the microphone through in 100 ms buffers, as the streams deliver them.
+    static func cancel(
+        microphone: [Float], tap: [Float]?, placedAt placement: Int = 0
+    ) -> (output: [Float], canceller: EchoCanceller) {
+        guard var canceller = EchoCanceller() else { return ([], EchoCanceller()!) }
+        var output: [Float] = []
+        var offset = 0
+        while offset < microphone.count {
+            let end = min(offset + 1_600, microphone.count)
+            if let tap { canceller.appendReference(Array(tap[offset..<end]), startingAt: placement) }
+            output += canceller.appendNear(Array(microphone[offset..<end]))
+            offset = end
+        }
+        return (output + canceller.finish(), canceller)
+    }
+
+    /// The same noise every run, so a threshold never passes or fails by chance.
+    struct SeededGenerator: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return state
+        }
+    }
+
+    static func echoCancelling() {
+        var generator = SeededGenerator(state: 7)
+        let seconds = 6 * EchoCanceller.sampleRate
+        let played = (0..<seconds).map { _ in Float.random(in: -0.3...0.3, using: &generator) }
+        // A direct path 62.5 ms late and a short reflection: what a room makes of the speakers.
+        let echo = (0..<seconds).map { index -> Float in
+            let direct = index >= 1_000 ? 0.5 * played[index - 1_000] : 0
+            return direct + (index >= 1_400 ? 0.2 * played[index - 1_400] : 0)
+        }
+        let (cleaned, canceller) = cancel(microphone: echo, tap: played)
+        check("the delay to the echo is found", abs(canceller.delay - 1_000) <= 16)
+        check("as many samples come out as went in", cleaned.count == echo.count)
+        let last = 16_000
+        let left = vDSP.meanSquare(Array(cleaned.suffix(last))) + 1e-12
+        let removed = 10 * log10(vDSP.meanSquare(Array(echo.suffix(last))) / left)
+        check("the echo is removed by over 30 dB once learned", removed > 30)
+
+        let placed = cancel(microphone: echo, tap: played, placedAt: -800)
+        check(
+            "a tap placed early on the clock still finds its echo",
+            abs(placed.canceller.delay - 1_800) <= 16)
+
+        let voice = (0..<seconds).map { Float(0.2 * sin(2 * Double.pi * 300 * Double($0) / 16_000)) }
+        let silent = [Float](repeating: 0, count: seconds)
+        let alone = cancel(microphone: voice, tap: silent).output
+        let lag = EchoCanceller.blockSize
+        check(
+            "with nothing played the microphone passes unchanged, a block late",
+            zip(alone.dropFirst(2 * lag), voice.dropFirst(lag)).allSatisfy { abs($0 - $1) < 0.01 })
+
+        // The other side alone for three seconds, as a call starts, then both talk at once.
+        let both = zip(voice, echo).enumerated().map { $0 < seconds / 2 ? $1.1 : $1.0 + $1.1 }
+        let talking = cancel(microphone: both, tap: played).output
+        let kept = vDSP.meanSquare(Array(talking.suffix(last))) / vDSP.meanSquare(Array(voice.suffix(last)))
+        // A tone is the hardest case for the band gains, which turn its spill-over down too.
+        check("someone talking over the echo is kept", kept > 0.25 && kept < 2)
+
+        let untapped = cancel(microphone: voice, tap: nil).output
+        check(
+            "without a tap the microphone goes through once it has waited",
+            untapped.count == voice.count && vDSP.meanSquare(Array(untapped.suffix(last))) > 0.01)
     }
 
     static func voiceFeatures() {

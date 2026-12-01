@@ -266,6 +266,7 @@
 		413C6267C98B2F3E3D831F6C /* CalcSplit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 199BFB7BB24C7AD013F12D13 /* CalcSplit.swift */; };
 		41457EE859522619BA8A627C /* ActionMenuSearchQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21B62E04F6E945773C272248 /* ActionMenuSearchQuery.swift */; };
 		41A69FF0B52A1CD80B295ADA /* VolumeSlider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34A47E2F43AA91CB492463FB /* VolumeSlider.swift */; };
+		4316A66DDE208047E6FB18B1 /* EchoCancellingStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1962CADD9DCAAF3FEF2266 /* EchoCancellingStream.swift */; };
 		432CC11A31427A1B75124723 /* PaletteWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E561282F300E6AFE19CB7E9 /* PaletteWindowController.swift */; };
 		43A9A9FC71B297F90831A7D8 /* SettingsFileMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F356566A5D4CEF575049420 /* SettingsFileMonitor.swift */; };
 		43D5A6440722250579F028DA /* QuickActionSettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82DAA0EB902A01D481BFF800 /* QuickActionSettingsStore.swift */; };
@@ -528,6 +529,7 @@
 		8151873842F546D9161EFA71 /* RoomParking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 091B24E99B6CDD0B2F225BE9 /* RoomParking.swift */; };
 		8192EB8452715DDD13CC18A2 /* AgentWaitNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5892D7DC4AFAD00E620D54FB /* AgentWaitNotice.swift */; };
 		820F6DEAC2F9F7AD329A2F67 /* SpeakerDiarizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29D1E3E9C10384B3A58E498 /* SpeakerDiarizer.swift */; };
+		821EE4A82C9B0BEB744A785C /* EchoCanceller.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7019D47941A059F12FB30E1 /* EchoCanceller.swift */; };
 		82339B4612940F6CE0C52E33 /* MCPTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ECB926445C9B165777E7FAE /* MCPTransport.swift */; };
 		82F681A3A9C0F4EC14F9A5D7 /* PaletteRowIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48D5D0842629CF78A98342A8 /* PaletteRowIndex.swift */; };
 		8319EBEAD7C2FA80BC85283E /* ExtensionStoreReadme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C730D17EBC104ED261BFDDFB /* ExtensionStoreReadme.swift */; };
@@ -1782,6 +1784,7 @@
 		B645BF8AC225449833724A94 /* OverflowFade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverflowFade.swift; sourceTree = "<group>"; };
 		B6577771E5709C6FEBAABDC5 /* SpotlightShortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotlightShortcut.swift; sourceTree = "<group>"; };
 		B66ABD424B73298A27446A18 /* AIToolRounds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIToolRounds.swift; sourceTree = "<group>"; };
+		B7019D47941A059F12FB30E1 /* EchoCanceller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EchoCanceller.swift; sourceTree = "<group>"; };
 		B755BCB684DDCE83A6A2A985 /* AISettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AISettingsStore.swift; sourceTree = "<group>"; };
 		B7B8572186F4477F32099359 /* SystemAudioStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemAudioStream.swift; sourceTree = "<group>"; };
 		B8BD31AD38228FDAEC0D4F26 /* RoomPickerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomPickerScreen.swift; sourceTree = "<group>"; };
@@ -1797,6 +1800,7 @@
 		BAC3459C5ADF789CF34F7CE7 /* RoomsList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomsList.swift; sourceTree = "<group>"; };
 		BACFB2C7609DA992C8D1335E /* CustomWindowSizesSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomWindowSizesSection.swift; sourceTree = "<group>"; };
 		BAE4DAF587EF671DB3522EE9 /* FolderPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderPicker.swift; sourceTree = "<group>"; };
+		BB1962CADD9DCAAF3FEF2266 /* EchoCancellingStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EchoCancellingStream.swift; sourceTree = "<group>"; };
 		BB1D6BC94E84E716F6EE2367 /* ChatTextHighlight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTextHighlight.swift; sourceTree = "<group>"; };
 		BB1F958954091B2C30169910 /* WindowLayoutArgumentField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowLayoutArgumentField.swift; sourceTree = "<group>"; };
 		BB4D05EA6D3CBCA295991186 /* AgentMemoryInstructions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentMemoryInstructions.swift; sourceTree = "<group>"; };
@@ -2248,6 +2252,7 @@
 			isa = PBXGroup;
 			children = (
 				F3EC2E12EB42CD00CDEA6C42 /* AudioResampler.swift */,
+				BB1962CADD9DCAAF3FEF2266 /* EchoCancellingStream.swift */,
 				1E6F4B85D8AAAF27F6F98A7E /* LiveTranscriber.swift */,
 				4101025303E79B663153F09D /* MicrophoneStream.swift */,
 				C29D1E3E9C10384B3A58E498 /* SpeakerDiarizer.swift */,
@@ -2868,6 +2873,7 @@
 		56FB614CED268F7D7E27CFD5 /* Model */ = {
 			isa = PBXGroup;
 			children = (
+				B7019D47941A059F12FB30E1 /* EchoCanceller.swift */,
 				BA1FF5F141B8C92864D7EEBE /* LiveTranscript.swift */,
 				C79B7BD1232D28A97AE14BF4 /* SpeakerClustering.swift */,
 				3031134B69D1526FD5DCCA59 /* SpeakerTimeline.swift */,
@@ -4943,6 +4949,8 @@
 				5B5231AE92C95B5F36F4DD4E /* DisabledApplicationsSection.swift in Sources */,
 				6162125FBA2E3CE017B918D4 /* DoubleTapDetector.swift in Sources */,
 				3F339F534E81BF04C80BB552 /* DoubleTapModifier.swift in Sources */,
+				821EE4A82C9B0BEB744A785C /* EchoCanceller.swift in Sources */,
+				4316A66DDE208047E6FB18B1 /* EchoCancellingStream.swift in Sources */,
 				28B9720A55CA571F1FA4FFD7 /* EdgeDissolve.swift in Sources */,
 				D16D75B90D58850AB5179265 /* EmojiCatalog.swift in Sources */,
 				458897993A3032A67BBD71E7 /* EmojiCoordinator.swift in Sources */,

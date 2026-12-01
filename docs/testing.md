@@ -913,6 +913,9 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
 - During a recording the other side of a call still hears the user, with headphones and on speakers
 - In a call on speakers, the far side appears as Speaker lines and not again as You; a quick "yes"
   from the user right after the far side's "yes, …" may still be dropped
+- On a MacBook's own speakers at normal call volume, talking over the other side still transcribes
+  the user's words, with no invented words in other languages under You; with headphones the user's
+  lines are unchanged. Switching output to Bluetooth mid-call is followed within a few seconds
 - In a call with two or three remote participants, each gets their own Speaker label and colour,
   numbered in the order they first speak; a speaker change inside one sentence splits it into two
   blocks

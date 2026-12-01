@@ -30,6 +30,8 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
 | `Service/StreamingTranscriber.swift` | One source's long-lived `SpeechAnalyzer`: buffers in, volatile and final events with word times out |
 | `Service/SpeechModelTranscriber.swift` | One source on a downloaded model: audio cut by `TranscriptChunker`, one request at a time through `SpeechModelManager` |
 | `Service/SpeakerDiarizer.swift` | System audio in, off-main feature extraction and clustering, the `SpeakerTimeline` out |
+| `Model/EchoCanceller.swift` | `EchoCanceller`: the speakers' echo taken out of the microphone, with the tap as the reference |
+| `Service/EchoCancellingStream.swift` | Both captures in, on one clock, through `EchoCanceller`, cleaned microphone audio out |
 | `Service/AudioResampler.swift` | `AudioResampler`, one stream's conversion, and `CapturedBuffer`, a buffer copied off a capture thread |
 | `UI/LiveTranscriptCoordinator.swift` | The consent gate, the session's phases and token, the cleanup worker, Copy, Save and Close |
 | `UI/LiveTranscriptWindowController.swift` | Shows, hides and sizes the panel; seats its traffic lights |
@@ -84,9 +86,10 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
   names an external destination. `liveTranscriptAutoCleanup` is mirrored, and is
   `liveTranscript.autoCleanup` in the file: it grants nothing, acting only on a recording the switch
   already allowed and only while AI is on.
-- **Blitz never turns on voice processing.** A second voice-processing client on the Mac silences
-  the microphone for the call app's own, so the far side stops hearing the user. The microphone is
-  read raw, and echo is handled in text ([Echo](#echo)).
+- **Blitz never turns on voice processing.** Any voice-processing client changes the built-in
+  microphone's stream for every app, and a call app reading it raw then hears near-silence, so the
+  far side stops hearing the user. The microphone is read raw; Blitz cancels the echo itself from
+  the tap and filters what is left in text ([Echo](#echo)).
 - **Diarization runs on this Mac, from audio in memory.** It sees only the system tap, never the
   microphone, keeps no audio beyond the frames of the window it is reading, and sends nothing
   anywhere.
@@ -97,9 +100,9 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
 
 **The microphone** is `MicrophoneStream`: the system's default input (not Dictation's chosen
 microphone) through `AVAudioEngine`, tapped in the input's own format and handed on as it comes;
-the transcriber's converter downmixes a multichannel interface. Voice processing stays off: call
-apps run their own, and a second client on the device mutes the call's microphone, so the other side
-would hear nothing. The tap block is built in a `nonisolated` function: a closure formed on the main
+the transcriber's converter downmixes a multichannel interface, after `EchoCancellingStream` has
+taken the speakers out of it. Voice processing stays off: call apps run their own, and a second
+client on the device mutes the call's microphone, so the other side would hear nothing. The tap block is built in a `nonisolated` function: a closure formed on the main
 actor traps when the audio thread calls it.
 
 **System audio** is `SystemAudioStream`: a `CATapDescription` of a stereo global tap that excludes
@@ -228,7 +231,42 @@ deterministic.
 ### Echo
 
 With the microphone raw, a call on speakers reaches it twice: through the speakers and through the
-tap. The overheard copy is heard worse — words dropped, inserted or misheard — and is often joined
+tap. The tap is exactly what the speakers play, so Blitz first cancels the echo in the audio, then
+filters what survives in text.
+
+**Cancelling.** `EchoCancellingStream` takes both captures — the microphone's buffers and the tap's
+— on a detached task, resamples each to 16 kHz mono, and places the tap on the microphone's clock by
+when each first buffer was captured (its arrival less its length), 100 ms early so a late arrival
+still leaves the echo a positive delay. `EchoCanceller` then works in 256-sample blocks (16 ms):
+
+- **Delay.** Every quarter second, while the tap plays a voice (over −40 dBFS), GCC-PHAT at 4 kHz
+  finds how far the last second of microphone trails the tap, up to 800 ms. Three agreeing
+  estimates set the delay; once one is known, a jump of more than 60 ms needs eight — two seconds —
+  so a moment of the user talking never moves it. Until the first estimate the delay is taken as
+  150 ms.
+- **Filter.** A partitioned frequency-domain NLMS filter of twelve blocks (192 ms) models the room
+  from 30 ms before the delay, its update normalised by the tap's power across its span and one
+  partition a block kept causal. Two copies run: a background that learns and a foreground that
+  cancels, which takes the background over when it is clearly better and resets it when it has
+  gone astray. Once the filter takes 10 dB off, a remainder louder than a quarter of the echo it
+  predicts means someone here is talking: the background then learns eight times slower and takes
+  over only when far better, so it never learns to cancel the user.
+- **Suppression.** A per-band gain against the echo the filter leaves — its prediction times the
+  leakage measured while only the call talks, doubled — sinks the remainder to as low as −24 dB,
+  falling at once and recovering over a few blocks, on sqrt-Hann frames overlap-added back.
+- **Muting.** While the call plays and the remainder stays under a quarter of the echo just
+  removed for 320 ms, the block goes silent: a transcriber turns a faint remainder of speech into
+  invented words, in other languages too.
+
+Output is the microphone's sample count, one block late. Microphone audio waits at most 0.5 s for
+the tap and then goes through unfiltered, so a denied or stalled tap costs nothing but the echo.
+On a simulated call through laptop speakers — 70 ms latency, a 0.35 s reverberant room, mild
+speaker compression — it takes a median 22 dB off once learned, leaves the user's voice within
+0.3 dB, cuts the overheard words reaching the transcriber from 184 to 4, and with the user talking
+over the other side throughout keeps all nine of their phrases where the text filter alone kept
+four. It costs under half a percent of one core.
+
+**Filtering.** The overheard copy is heard worse — words dropped, inserted or misheard — and is often joined
 to the user's own words in one microphone line. `TranscriptEcho.remainder` cuts out what is echo
 and keeps the rest, against the system finals that start from 15 s before the line to 4 s after
 its end (a segment keeps its `end`; without one, 0.4 s a word is assumed):
@@ -401,7 +439,9 @@ emptiness, multi-part finals, relabelling and participant numbering, echoes in e
 short lines, echo cut out of a line with the user's words kept, a re-heard line with words changed,
 a long line reaching its echo by its end, the extractor on tones and silence, windows and steady
 noise, clustering with its three-window opening, the first voice included, and folding minor voices
-while running and at the stop, the chunker's hum gate, the
+while running and at the stop, the echo canceller's delay, its 30 dB on a learned echo, a tap placed
+early on the clock, a voice passing unchanged with nothing played, a talker kept over the echo and
+the microphone going on without a tap, the chunker's hum gate, the
 timeline's settling, merging and splitting of a final, both exports and the file name in two time
 zones, cleanups and both renditions, the planner's readiness, chunking and keeping, the prompt's
 context and reply parsing, the chunker's silence gate and voiced span, its pause, forced and silent
