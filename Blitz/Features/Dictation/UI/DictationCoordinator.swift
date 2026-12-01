@@ -361,9 +361,9 @@ final class DictationCoordinator {
                 while engine == .apple, installTask != nil {
                     try await Task.sleep(for: .milliseconds(100))
                 }
-                let transcript = try await transcribe(tail, locale: locale, engine: engine)
+                let transcript = try await transcription(of: tail, locale: locale, engine: engine)
                 guard token == current else { return }
-                deliver(transcript, to: destination, token: current)
+                deliver(transcript.text, to: destination, token: current)
             } catch {
                 guard token == current else { return }
                 reset(cancelTranscription: false)
@@ -375,7 +375,9 @@ final class DictationCoordinator {
     }
 
     private func deliver(_ transcript: String, to destination: DictationDestination, token current: UUID) {
-        let context = destination.pastes ? insertionContext() : nil
+        let context =
+            destination.pastes
+            ? insertionContext() ?? DictationLiveText.context(after: liveText) : nil
         let text = DictationTextFormatter.format(
             transcript, context: context, adaptCapitalization: settings.dictationAdaptsCapitalization)
         guard !text.isEmpty else {
@@ -459,14 +461,16 @@ final class DictationCoordinator {
         let segment = Array(snapshot[overlap..<end])
         // A failed or cancelled chunk leaves liveOffset alone, so the final pass covers its audio.
         guard engine != .apple || installTask == nil,
-            let transcript = await liveTranscript(of: segment, locale: locale),
+            let transcription = await liveTranscription(of: segment, locale: locale),
             token == current
         else { return }
+        let boundary = Double(liveOffset - overlap) / Double(DictationAudioChunks.sampleRate)
         liveOffset = end
+        let chunk = DictationLiveText.chunk(transcription, after: boundary)
         let text = DictationTextFormatter.format(
-            transcript, context: insertionContext(),
+            chunk.text, context: insertionContext() ?? DictationLiveText.context(after: liveText),
             adaptCapitalization: settings.dictationAdaptsCapitalization)
-        let stripped = DictationTextFormatter.stripEcho(text, after: liveText)
+        let stripped = chunk.isTrimmed ? text : DictationTextFormatter.stripEcho(text, after: liveText)
         guard !stripped.isEmpty else { return }
         liveText += stripped
         injector.deliver(
@@ -488,22 +492,26 @@ final class DictationCoordinator {
         return Locale(identifier: choice ?? Locale.preferredLanguages.first ?? "")
     }
 
-    private func transcribe(
-        _ samples: [Float], locale: Locale, engine: SpeechEngine
-    ) async throws -> String {
+    /// Apple's analyzer gives text only; a Parakeet model also times each word.
+    private func transcription(
+        of samples: [Float], locale: Locale, engine: SpeechEngine
+    ) async throws -> SpeechModelWire.Transcription {
         guard let model = engine.model else {
-            return try await DictationTranscriber.transcribe(samples, locale: locale)
+            let text = try await DictationTranscriber.transcribe(samples, locale: locale)
+            return SpeechModelWire.Transcription(text: text, words: [])
         }
-        return try await speechModels.transcribe(samples, model: model, language: languageHint).text
+        return try await speechModels.transcribe(samples, model: model, language: languageHint)
     }
 
-    private func liveTranscript(of segment: [Float], locale: Locale) async -> String? {
+    private func liveTranscription(
+        of segment: [Float], locale: Locale
+    ) async -> SpeechModelWire.Transcription? {
         let engine = engine
         guard engine.model != nil else {
-            return try? await transcribe(segment, locale: locale, engine: engine)
+            return try? await transcription(of: segment, locale: locale, engine: engine)
         }
         // Shielded from accept's cancel, which would stop the helper the final pass needs next.
-        let request = Task { try await self.transcribe(segment, locale: locale, engine: engine) }
+        let request = Task { try await self.transcription(of: segment, locale: locale, engine: engine) }
         return try? await request.value
     }
 

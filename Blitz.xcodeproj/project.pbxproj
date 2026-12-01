@@ -342,6 +342,7 @@
 		5747437A34AC698ECA51891A /* WindowLayoutPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79E1A0188A67180B913FBBB1 /* WindowLayoutPreview.swift */; };
 		577E12136A1A8FC7A629BABE /* ClipboardTextHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7081ECD40E468F855BAA6641 /* ClipboardTextHelper.swift */; };
 		578EF4DD4EDF921983323EDB /* NotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59463A7923638541D03C47B1 /* NotesView.swift */; };
+		57A9EEABB342249BAA5633BA /* DictationLiveText.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE23622BF4CD9D2D6B47DE05 /* DictationLiveText.swift */; };
 		57E8DCDA9725072C069406B2 /* AppDisplayName.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CFEF08FE1E92D3E20E10771 /* AppDisplayName.swift */; };
 		57FCFFD2ACE3BDBB68DD5384 /* UninstallTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DFE682F700BB0D0DA672485 /* UninstallTarget.swift */; };
 		57FEBEA644469046B00C7B46 /* ExtensionListKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76029F62836DFC001A5ECC1E /* ExtensionListKey.swift */; };
@@ -1927,6 +1928,7 @@
 		DDC30A0B7BD3B8DAAEB6F4CF /* Permissions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Permissions.swift; sourceTree = "<group>"; };
 		DE06E73E4F9AD589051C647B /* MenuSearchItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuSearchItem.swift; sourceTree = "<group>"; };
 		DE1E03FE0A72C8482008F20D /* ChatHistoryScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatHistoryScreen.swift; sourceTree = "<group>"; };
+		DE23622BF4CD9D2D6B47DE05 /* DictationLiveText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationLiveText.swift; sourceTree = "<group>"; };
 		DE2439BCDB71A389F5EEA60A /* AppActivation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppActivation.swift; sourceTree = "<group>"; };
 		DE3DE028CE95473BB6602FB8 /* TranscriptCleanupPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptCleanupPrompt.swift; sourceTree = "<group>"; };
 		DE90A0329A386613E7C92E38 /* FallbacksSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FallbacksSettingsView.swift; sourceTree = "<group>"; };
@@ -3496,6 +3498,7 @@
 				C90FCA5C51351858159DE07A /* DictationAudioChunks.swift */,
 				2676BA679004DB82B1E5B9B8 /* DictationDestination.swift */,
 				47F423B14A7A93FA293C7C52 /* DictationLanguage.swift */,
+				DE23622BF4CD9D2D6B47DE05 /* DictationLiveText.swift */,
 				1E521C611FF7DF15984076E1 /* DictationMode.swift */,
 				0FE044F87F3333EDAE720C22 /* DictationTextFormatter.swift */,
 				E83DE5B84D17AD7A1BBD5FB3 /* DictationVolumeSnapshot.swift */,
@@ -4922,6 +4925,7 @@
 				CC2F3EE99459D052863C8DC2 /* DictationDestination.swift in Sources */,
 				6F68A30E50E20557CC2E4400 /* DictationInsertionContext.swift in Sources */,
 				A6A072B62B2AFBE416AB5D00 /* DictationLanguage.swift in Sources */,
+				57A9EEABB342249BAA5633BA /* DictationLiveText.swift in Sources */,
 				D2DFD97882382757A176D590 /* DictationMode.swift in Sources */,
 				16DB0944B6F6BCBF5D11F6EF /* DictationPanel.swift in Sources */,
 				1B0F5805B97307266FE1D804 /* DictationSettingsView.swift in Sources */,

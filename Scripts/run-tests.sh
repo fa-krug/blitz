@@ -461,6 +461,8 @@ run deeplink-test          Blitz/Features/HotKeys/Model/HotKeyActionDeepLink.swi
 run dictionary-test        Blitz/Features/Dictionary/Model/DictionaryEntry.swift \
                            Blitz/Features/Dictionary/Model/DictionaryMarkup.swift
 run dictation-test         Blitz/Features/Dictation/Model/*.swift \
+                           Blitz/Features/SpeechModels/Model/SpeechModelWire.swift \
+                           Blitz/Features/SpeechModels/Model/SpeechModel.swift \
                            Blitz/Features/Dictation/Service/DictationAudioDucker.swift \
                            Blitz/Platform/AppPaths.swift \
                            Blitz/Features/Settings/AppSettingsKey.swift \

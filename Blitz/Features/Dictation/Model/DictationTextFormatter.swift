@@ -40,6 +40,8 @@ enum DictationTextFormatter {
     private static let echoWindow = 8
     /// A repeat may start this many words in, past a fragment the cut left behind.
     private static let echoSkip = 3
+    /// A model re-hears the overlap a little differently, so a long repeat may miss one in four.
+    private static let echoWordsPerMiss = 4
 
     /// Drops the words a live chunk repeats from the end of what is already pasted.
     static func stripEcho(_ text: String, after previous: String) -> String {
@@ -55,9 +57,13 @@ enum DictationTextFormatter {
             let minimum = skip == 0 ? 1 : skip + 1
             var run = min(tail.count, head.count - skip)
             while run >= minimum {
-                let repeats = (0..<run).allSatisfy {
-                    plain(head[skip + $0]) == plain(tail[tail.count - run + $0])
+                let misses = (0..<run).filter {
+                    plain(head[skip + $0]) != plain(tail[tail.count - run + $0])
                 }
+                // A tolerated miss is never the run's first or last word, which anchor it.
+                let repeats =
+                    misses.count <= run / echoWordsPerMiss && !misses.contains(0)
+                    && !misses.contains(run - 1)
                 guard repeats else {
                     run -= 1
                     continue

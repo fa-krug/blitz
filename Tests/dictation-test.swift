@@ -20,6 +20,7 @@ struct DictationTest {
     static func main() async {
         formatting()
         echoes()
+        liveChunks()
         chunking()
         options()
         languages()
@@ -64,7 +65,50 @@ struct DictationTest {
             format("world", document.prefix(7), document.suffix(6)) == " World ")
     }
 
+    static func liveChunks() {
+        typealias Word = SpeechModelWire.Word
+        let heard = SpeechModelWire.Transcription(
+            text: "Kannst du mich alles geholt verstehen? Manchmal scheint das",
+            words: [
+                Word(text: " Kannst", start: 0.1, end: 0.4), Word(text: " du", start: 0.4, end: 0.5),
+                Word(text: " mich", start: 0.5, end: 0.7), Word(text: " alles", start: 0.7, end: 1.0),
+                Word(text: " geholt", start: 1.0, end: 1.3), Word(text: " verstehen?", start: 1.3, end: 1.9),
+                Word(text: " Manchmal", start: 2.2, end: 2.6), Word(text: " scheint", start: 2.6, end: 2.9),
+                Word(text: " das", start: 2.9, end: 3.1)
+            ])
+        let trimmed = DictationLiveText.chunk(heard, after: 2.0)
+        check(
+            "a timed chunk drops the overlap by time, however it was worded",
+            trimmed.text == "Manchmal scheint das" && trimmed.isTrimmed)
+        check(
+            "a word straddling the cut goes to the side of its middle",
+            DictationLiveText.chunk(heard, after: 1.5).text.hasPrefix("verstehen?"))
+        check("no overlap keeps every word", DictationLiveText.chunk(heard, after: 0).text == heard.text)
+        let untimed = DictationLiveText.chunk(.init(text: " Hallo", words: []), after: 2)
+        check("an untimed chunk is left to the echo strip", untimed == (" Hallo", false))
+        check("nothing pasted gives no context", DictationLiveText.context(after: "") == nil)
+        check(
+            "pasted text spaces the next chunk when the caret is hidden",
+            DictationTextFormatter.format(
+                "Wie läuft es?", context: DictationLiveText.context(after: "Gibst du jetzt alles auf?"))
+                == " Wie läuft es?")
+    }
+
     static func echoes() {
+        check(
+            "a re-heard sentence with one word different is still an echo",
+            DictationTextFormatter.stripEcho(
+                "Kannst du mich alles geholt verstehen? Manchmal",
+                after: "Wie läuft es? Kannst du mich alles gut verstehen?") == " Manchmal")
+        check(
+            "a short run must match exactly",
+            DictationTextFormatter.stripEcho("mich gut sehen", after: "Kannst du mich klar")
+                == "mich gut sehen")
+        check(
+            "a run whose last word differs is no echo",
+            DictationTextFormatter.stripEcho(
+                "Kannst du mich alles klar", after: "Kannst du mich alles gut")
+                == "Kannst du mich alles klar")
         check(
             "a repeated word at the cut is dropped",
             DictationTextFormatter.stripEcho(" world peace", after: "Hello world") == " peace")

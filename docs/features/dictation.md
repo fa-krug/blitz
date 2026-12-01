@@ -13,7 +13,7 @@ Parakeet or Qwen Core ML model that `SpeechModelHelper` runs out of process for
 
 | Folder | Holds |
 | --- | --- |
-| `Model/` | `DictationMode`, `DictationDestination`, `DictationTextFormatter` (spacing and capitalization from the caret), `DictationAudioChunks` (live-insertion cuts), `DictationVolumeSnapshot` (the ducking record), `DictationLanguage` (locale choice), `DictationAssetStatus` |
+| `Model/` | `DictationMode`, `DictationDestination`, `DictationTextFormatter` (spacing and capitalization from the caret), `DictationAudioChunks` (live-insertion cuts), `DictationLiveText` (a live chunk without its overlap), `DictationVolumeSnapshot` (the ducking record), `DictationLanguage` (locale choice), `DictationAssetStatus` |
 | `Service/` | `DictationCapture` (the microphone), `DictationTranscriber` (SpeechAnalyzer and its assets), `DictationAudioDucker`, `DictationSpectrum`, `DictationCueRunner`, `DictationInsertionContext` |
 | `UI/` | `DictationCoordinator`, `DictationPanel` (the recording capsule and its controller) |
 | `Settings/` | `DictationSettingsView` |
@@ -54,7 +54,9 @@ Parakeet or Qwen Core ML model that `SpeechModelHelper` runs out of process for
   caret; paste-and-copy writes the persistent copy after delivery, or after a failed one.
 - **Spacing and capitalization follow the caret, and never guess.** `DictationInsertionContext`
   reads the text either side of the caret from our own editor or over Accessibility;
-  `DictationTextFormatter` decides from it. An app that exposes no caret gets the plain transcript.
+  `DictationTextFormatter` decides from it. An app that exposes no caret gets the plain transcript,
+  except that a live chunk and the final pass take their space and case from the text live insertion
+  already pasted (`DictationLiveText.context`), so chunks never run together.
   Capitalization can be switched off without losing the spacing.
 - **Audio never leaves memory.** Mono 16 kHz Float32, capped at five minutes (the limit finishes the
   recording); nothing is written to disk or sent anywhere, and either engine runs on device — a
@@ -79,8 +81,12 @@ Parakeet or Qwen Core ML model that `SpeechModelHelper` runs out of process for
   here changes both, and a model downloaded for one serves the other.
 - **Live insertion is off by default.** While on, every two seconds the coordinator looks for a
   pause, or eight seconds of unbroken speech, cuts near the quietest moment, re-transcribes a
-  two-second overlap anchored on a quiet spot and drops the repeated words
-  (`DictationTextFormatter.stripEcho`). Chunks paste in order; finishing waits for them
+  two-second overlap anchored on a quiet spot and drops it again. A Parakeet chunk drops it by time:
+  every word whose middle falls before the previous cut goes (`DictationLiveText.chunk`), since a
+  model re-hears the overlap in other words often enough that matching text repeats sentences.
+  Apple's and Qwen's untimed chunks drop the repeated words (`DictationTextFormatter.stripEcho`),
+  which tolerates one word in four differing in a run of four or more, never its first or last.
+  Chunks paste in order; finishing waits for them
   (`TextInjector.drain()`) and then transcribes only the remainder. Pasted text is never revised. A
   chunk that fails to paste is reported once at the end. A copy-only session never runs the loop.
 - **The composer's mic always toggles into its own field.** `toggle(into:)` targets the composer's
@@ -116,7 +122,8 @@ Parakeet or Qwen Core ML model that `SpeechModelHelper` runs out of process for
 
 ## Testing
 
-`dictation-test` covers the formatter, echo stripping, chunk cuts and pause detection on synthetic
+`dictation-test` covers the formatter, echo stripping (re-heard sentences included), trimming a timed
+chunk by time, the pasted-text spacing fallback, chunk cuts and pause detection on synthetic
 audio, the options' persisted spellings, locale resolution, the volume record, and the ducker's
 fade, crash recovery, user override and unplugged device against injected outputs and a private
 file — it never touches the real volume or the microphone. `settings-backup-test` and
