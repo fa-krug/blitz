@@ -5,7 +5,7 @@ import Foundation
 struct VoiceFeatureExtractor {
     struct Frame: Sendable {
         let coefficients: [Float]
-        /// dBFS of the frame, so a window can keep the frames that carry speech.
+        /// dBFS of the frame before pre-emphasis, which would lift hiss towards the voice.
         let level: Float
     }
 
@@ -26,6 +26,7 @@ struct VoiceFeatureExtractor {
     private let filters: [[Float]]
     private let cosines: [[Float]]
     private var pending: [Float] = []
+    private var raw: [Float] = []
     private var lastSample: Float = 0
 
     init?() {
@@ -48,6 +49,7 @@ struct VoiceFeatureExtractor {
     /// Keeps the tail that does not fill a frame yet for the next call.
     mutating func append(_ samples: [Float]) -> [Frame] {
         pending.reserveCapacity(pending.count + samples.count)
+        raw += samples
         for sample in samples {
             pending.append(sample - Self.preEmphasis * lastSample)
             lastSample = sample
@@ -55,16 +57,20 @@ struct VoiceFeatureExtractor {
         var frames: [Frame] = []
         var offset = 0
         while offset + Self.frameLength <= pending.count {
-            frames.append(frame(pending[offset..<offset + Self.frameLength]))
+            frames.append(
+                frame(
+                    pending[offset..<offset + Self.frameLength],
+                    raw: raw[offset..<offset + Self.frameLength]))
             offset += Self.hop
         }
         pending.removeFirst(offset)
+        raw.removeFirst(offset)
         return frames
     }
 
-    private func frame(_ samples: ArraySlice<Float>) -> Frame {
+    private func frame(_ samples: ArraySlice<Float>, raw: ArraySlice<Float>) -> Frame {
         let windowed = vDSP.multiply(samples, window)
-        let level = 10 * log10(vDSP.meanSquare(windowed) + 1e-12)
+        let level = 10 * log10(vDSP.meanSquare(vDSP.multiply(raw, window)) + 1e-12)
         let half = Self.fftSize / 2
         // A real transform takes even samples as the real part and odd ones as the imaginary part.
         var even = [Float](repeating: 0, count: half)

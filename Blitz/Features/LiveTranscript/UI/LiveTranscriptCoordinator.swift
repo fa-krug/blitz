@@ -287,16 +287,18 @@ final class LiveTranscriptCoordinator {
         of event: TranscriberEvent, from source: TranscriptSource, offset: Duration
     ) async -> [LiveTranscript.Part] {
         let start = event.start + offset
+        let end = event.end + offset
         switch source {
         case .microphone:
-            return [LiveTranscript.Part(speaker: .you, start: start, text: event.text)]
+            return [LiveTranscript.Part(speaker: .you, start: start, text: event.text, end: end)]
         case .system:
             guard let diarizer else {
-                return [LiveTranscript.Part(speaker: .system, start: start, text: event.text)]
+                return [LiveTranscript.Part(speaker: .system, start: start, text: event.text, end: end)]
             }
             guard event.isFinal else {
                 return [
-                    LiveTranscript.Part(speaker: diarizer.currentSpeaker, start: start, text: event.text)
+                    LiveTranscript.Part(
+                        speaker: diarizer.currentSpeaker, start: start, text: event.text, end: end)
                 ]
             }
             return await diarizer.parts(of: event, offset: offset)

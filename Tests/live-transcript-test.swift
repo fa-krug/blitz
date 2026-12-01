@@ -448,7 +448,48 @@ struct LiveTranscriptTest {
 
         check(
             "words ignore case and punctuation",
-            TranscriptEcho.words(of: "Hello, World! It's 5.") == ["hello", "world", "it", "s", "5"])
+            TranscriptEcho.words(of: "Hello, World! It's 5.") == ["hello", "world", "its", "5"])
+
+        var mixed = LiveTranscript()
+        mixed.apply(
+            text: "20 Millisekunden Ping gerade, für Satellit ist das verrückt.", start: .seconds(54),
+            isFinal: true, from: .participant(0))
+        mixed.apply(
+            text: "Nicht schlecht. 20 Millisekunden zingerade, für Satellit ist das verrückt.",
+            start: .seconds(53), isFinal: true, from: .you)
+        check(
+            "the echo is cut out of a line and the user's own words stay",
+            mixed.segments.first { $0.speaker == .you }?.text == "Nicht schlecht.")
+
+        var reworded = LiveTranscript()
+        reworded.apply(
+            text: "Ich habe trotzdem gearbeitet.", start: .seconds(12), isFinal: true, from: .participant(0))
+        reworded.apply(
+            text: "Geschwitzt wie so ein Irrer, war abends immer tot.", start: .seconds(18),
+            isFinal: true, from: .participant(0))
+        reworded.apply(
+            text: "Gearbeitet, ich habe halt geschwitzt wie so ein Irrer und war abends immer tot.",
+            start: .seconds(17), isFinal: true, from: .you)
+        check(
+            "a re-heard line with words inserted and left out is dropped",
+            !reworded.segments.contains { $0.speaker == .you })
+
+        var long = LiveTranscript()
+        long.apply(
+            [
+                .init(
+                    speaker: .you, start: .seconds(54),
+                    text: "Habt ihr eigentlich Kandidaten? Warum das denn? Das weiß ich noch nicht, ob "
+                        + "es feuerlich irgendwas ist, muss ich mal rausfinden. Okay, verstehe.",
+                    end: .seconds(78))
+            ], isFinal: true, from: .microphone)
+        long.apply(
+            text: "Das weiß ich noch nicht. Ob es steuerlich irgendwas ist, muss ich mal rausfinden.",
+            start: .seconds(75), isFinal: true, from: .participant(0))
+        check(
+            "a long line reaches the echo late inside it",
+            long.segments.first { $0.speaker == .you }?.text
+                == "Habt ihr eigentlich Kandidaten? Warum das denn? Okay, verstehe.")
     }
 
     // MARK: - Planner
@@ -751,7 +792,9 @@ struct LiveTranscriptTest {
             of: [], text: "hello", start: .seconds(1), end: .seconds(2), offset: .seconds(1))
         check(
             "a result without word times takes the voice at its middle",
-            untimed == [.init(speaker: .participant(0), start: .seconds(2), text: "hello")])
+            untimed == [
+                .init(speaker: .participant(0), start: .seconds(2), text: "hello", end: .seconds(3))
+            ])
     }
 
     static func frames(
@@ -767,7 +810,10 @@ struct LiveTranscriptTest {
     static func voiceWindows() {
         var builder = VoiceWindowBuilder()
         let dims = VoiceFeatureExtractor.coefficientCount
-        let voice = frames(Array(repeating: 1, count: dims), count: VoiceWindow.frames)
+        // Syllables and the dips between them, as speech always has.
+        let voice = frames(Array(repeating: 1, count: dims), count: VoiceWindow.frames).enumerated().map {
+            VoiceFeatureExtractor.Frame(coefficients: $1.coefficients, level: $0 % 2 == 0 ? -20 : -45)
+        }
         let first = builder.append(voice)
         check("a full window is emitted", first.count == 1 && first.first?.index == 0)
         check("with a voice when it holds speech", first.first?.voice != nil)
@@ -775,6 +821,11 @@ struct LiveTranscriptTest {
         check("each step adds a window", quiet.map(\.index) == [1, 2, 3])
         check("one without enough speech has no voice", quiet.last?.voice == nil)
         check("a short tail is covered by the last window", builder.finish().isEmpty)
+        var hum = VoiceWindowBuilder()
+        let steady = hum.append(frames(Array(repeating: 1, count: dims), level: -50, count: 300))
+        check(
+            "steady noise loud enough to pass the silence floor is no voice",
+            !steady.isEmpty && steady.allSatisfy { $0.voice == nil })
         check(
             "window times step by half a second",
             VoiceWindow(index: 2, voice: nil).center == .milliseconds(1_750)
@@ -789,31 +840,89 @@ struct LiveTranscriptTest {
         check("two voices are far apart", low.distance(to: high) > SpeakerClusterer.newVoice)
         check("an empty voice is infinitely far", VoiceStats().distance(to: low) == .infinity)
 
+        /// Three low windows open speaker 0, as every new voice needs.
+        func started() -> SpeakerClusterer {
+            var clusterer = SpeakerClusterer()
+            for index in 0..<3 { _ = clusterer.add(VoiceWindow(index: index, voice: low)) }
+            return clusterer
+        }
+
         var clusterer = SpeakerClusterer()
         func add(_ index: Int, _ voice: VoiceStats?) -> [SpeakerClusterer.Event] {
             clusterer.add(VoiceWindow(index: index, voice: voice))
         }
-        check("the first voice opens speaker 0", add(0, low) == [.assigned(window: 0, speaker: 0)])
-        check("the same voice joins it", add(1, low) == [.assigned(window: 1, speaker: 0)])
-        check("a new voice waits for a second window", add(2, high).isEmpty)
+        check("even the first voice waits for agreeing windows", add(0, low).isEmpty && add(1, low).isEmpty)
         check(
-            "which confirms a new speaker for both",
-            add(3, high) == [.assigned(window: 2, speaker: 1), .assigned(window: 3, speaker: 1)])
-        check("silence has no speaker", add(4, nil) == [.assigned(window: 4, speaker: nil)])
+            "the third opens speaker 0 for all of them",
+            add(2, low) == [
+                .assigned(window: 0, speaker: 0), .assigned(window: 1, speaker: 0),
+                .assigned(window: 2, speaker: 0)
+            ])
+        check("the same voice joins it", add(3, low) == [.assigned(window: 3, speaker: 0)])
+        check("a new voice waits for more windows", add(4, high).isEmpty && add(5, high).isEmpty)
+        check(
+            "the third agreeing window opens a speaker for all of them",
+            add(6, high) == [
+                .assigned(window: 4, speaker: 1), .assigned(window: 5, speaker: 1),
+                .assigned(window: 6, speaker: 1)
+            ])
+        check("silence has no speaker", add(7, nil) == [.assigned(window: 7, speaker: nil)])
 
-        var straddle = SpeakerClusterer()
-        _ = straddle.add(VoiceWindow(index: 0, voice: low))
-        _ = straddle.add(VoiceWindow(index: 1, voice: high))
+        var ragged = SpeakerClusterer()
+        _ = ragged.add(VoiceWindow(index: 0, voice: high))
+        check(
+            "a lone window before any voice opens none",
+            ragged.add(VoiceWindow(index: 1, voice: nil)) == [
+                .assigned(window: 0, speaker: nil), .assigned(window: 1, speaker: nil)
+            ])
+
+        var onset = started()
+        _ = onset.add(VoiceWindow(index: 3, voice: high))
+        _ = onset.add(VoiceWindow(index: 4, voice: high))
+        check(
+            "two odd windows at a turn's start go to the nearest voice",
+            onset.add(VoiceWindow(index: 5, voice: low)) == [
+                .assigned(window: 3, speaker: 0), .assigned(window: 4, speaker: 0),
+                .assigned(window: 5, speaker: 0)
+            ])
+
+        var minor = started()
+        var events: [SpeakerClusterer.Event] = []
+        for index in 3..<6 { events += minor.add(VoiceWindow(index: index, voice: high)) }
+        for index in 6...(6 + SpeakerClusterer.minorAge) {
+            events += minor.add(VoiceWindow(index: index, voice: low))
+        }
+        check("a voice that never grows is folded away", events.contains(.merged(from: 1, into: 0)))
+
+        var young = started()
+        for index in 3..<6 { _ = young.add(VoiceWindow(index: index, voice: high)) }
+        _ = young.add(VoiceWindow(index: 6, voice: low))
+        check(
+            "stopping folds a young voice that never grew",
+            young.finish().contains(.merged(from: 1, into: 0)))
+
+        var major = started()
+        var majorEvents: [SpeakerClusterer.Event] = []
+        for index in 3...(2 * SpeakerClusterer.minorAge) {
+            let voice = index > SpeakerClusterer.minorWindows + 6 ? low : high
+            majorEvents += major.add(VoiceWindow(index: index, voice: voice))
+        }
+        majorEvents += major.finish()
+        check(
+            "a voice that spoke enough stays",
+            !majorEvents.contains { if case .merged = $0 { true } else { false } })
+
+        var straddle = started()
+        _ = straddle.add(VoiceWindow(index: 3, voice: high))
         check(
             "a lone odd window goes to the nearest voice",
-            straddle.add(VoiceWindow(index: 2, voice: low))
-                == [.assigned(window: 1, speaker: 0), .assigned(window: 2, speaker: 0)])
+            straddle.add(VoiceWindow(index: 4, voice: low))
+                == [.assigned(window: 3, speaker: 0), .assigned(window: 4, speaker: 0)])
         check("finishing settles nothing left", straddle.finish().isEmpty)
 
-        var pending = SpeakerClusterer()
-        _ = pending.add(VoiceWindow(index: 0, voice: low))
-        _ = pending.add(VoiceWindow(index: 1, voice: high))
-        check("finishing settles a waiting window", pending.finish() == [.assigned(window: 1, speaker: 0)])
+        var pending = started()
+        _ = pending.add(VoiceWindow(index: 3, voice: high))
+        check("finishing settles a waiting window", pending.finish() == [.assigned(window: 3, speaker: 0)])
     }
 
     static func voiceFeatures() {
@@ -832,8 +941,7 @@ struct LiveTranscriptTest {
         check(
             "frames carry every coefficient",
             rest.allSatisfy { $0.coefficients.count == VoiceFeatureExtractor.coefficientCount })
-        // Pre-emphasis takes some 20 dB off a low tone, as it does off a voice's fundamental.
-        check("a tone is loud", rest.allSatisfy { $0.level > -45 })
+        check("a tone is loud", rest.allSatisfy { $0.level > -25 })
         var silent = VoiceFeatureExtractor()
         check(
             "silence is quiet",
@@ -896,6 +1004,16 @@ struct LiveTranscriptTest {
             chunker.open.count < TranscriptChunker.minimumFinalSamples + TranscriptChunker.checkSamples)
         check("nor previewed", previews(outputs).isEmpty)
         check("a silent tail is no final", chunker.finish() == .silence)
+
+        var hum = TranscriptChunker(previews: true)
+        let humming = feed(tone(seconds: 7, amplitude: 0.008), to: &hum)
+        check(
+            "a steady hum over the silence level still sends nothing",
+            !humming.isEmpty && humming.allSatisfy { $0 == .silence } && previews(humming).isEmpty)
+        let spoken = feed(tone(seconds: 2) + silence(seconds: 1), to: &hum)
+        check(
+            "while speech over it is still heard",
+            spoken.contains { if case .final = $0 { true } else { false } })
     }
 
     static func chunkCuts() {

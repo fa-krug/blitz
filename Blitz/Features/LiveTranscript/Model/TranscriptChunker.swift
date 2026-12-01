@@ -31,6 +31,10 @@ struct TranscriptChunker: Sendable {
     static let minimumPreviewSamples = sampleRate
     /// −50 dBFS over 200 ms: under a voice, over a quiet room's microphone and a silent tap.
     static let silenceLevel: Float = 1e-5
+    /// Speech stands 12 dB over the noise floor; a call's comfort noise or room tone does not.
+    static let aboveNoise: Float = 15.85
+    /// The floor follows the quietest 200 ms, creeping up 1% a window when the room gets louder.
+    static let noiseRise: Float = 1.01
     /// Kept around the voiced stretch so a soft first or last syllable is not clipped.
     static let voicePadding = 3 * sampleRate / 10
     private static let window = sampleRate / 5
@@ -41,6 +45,12 @@ struct TranscriptChunker: Sendable {
     private(set) var start = 0
     private var checked = 0
     private var previewed = 0
+    /// Starts 6 dB under the silence level, so speech from the first moment still counts.
+    private var noise = silenceLevel / 4
+    private var measured = 0
+
+    /// What counts as voiced now: over the silence level and clear of the noise floor.
+    var threshold: Float { max(Self.silenceLevel, noise * Self.aboveNoise) }
 
     init(previews: Bool) {
         self.previews = previews
@@ -52,12 +62,13 @@ struct TranscriptChunker: Sendable {
 
     mutating func append(_ samples: [Float]) -> [Output] {
         open.append(contentsOf: samples)
+        trackNoise()
         guard open.count - checked >= Self.checkSamples else { return [] }
         var outputs: [Output] = []
-        if let cut = Self.cut(in: open) { outputs.append(take(through: cut)) }
+        if let cut = Self.cut(in: open, threshold: threshold) { outputs.append(take(through: cut)) }
         checked = open.count
         if previews, Self.previewIsDue(open: open.count, sincePreview: open.count - previewed),
-            let span = Self.voicedSpan(in: open, 0..<open.count)
+            let span = Self.voicedSpan(in: open, 0..<open.count, threshold: threshold)
         {
             previewed = open.count
             outputs.append(.preview(chunk(span)))
@@ -71,12 +82,14 @@ struct TranscriptChunker: Sendable {
     }
 
     /// At a pause once long enough, at the quietest late moment once too long, or all of a silence.
-    static func cut(in open: [Float]) -> Int? {
+    static func cut(in open: [Float], threshold: Float = silenceLevel) -> Int? {
         if open.count >= maximumFinalSamples {
             return DictationAudioChunks.liveCut(in: open, from: 0, to: open.count)
         }
         guard open.count >= minimumFinalSamples else { return nil }
-        guard voicedSpan(in: open, 0..<open.count) != nil else { return open.count }
+        guard voicedSpan(in: open, 0..<open.count, threshold: threshold) != nil else {
+            return open.count
+        }
         guard DictationAudioChunks.endsInPause(in: open, from: 0, to: open.count) else { return nil }
         return DictationAudioChunks.liveCut(in: open, from: 0, to: open.count)
     }
@@ -86,13 +99,15 @@ struct TranscriptChunker: Sendable {
     }
 
     /// From the first to the last loud window, padded; nil when all of it is silence.
-    static func voicedSpan(in samples: [Float], _ range: Range<Int>) -> Range<Int>? {
+    static func voicedSpan(
+        in samples: [Float], _ range: Range<Int>, threshold: Float = silenceLevel
+    ) -> Range<Int>? {
         var first: Int?
         var last: Int?
         var offset = range.lowerBound
         while offset < range.upperBound {
             let end = min(offset + window, range.upperBound)
-            if vDSP.meanSquare(samples[offset..<end]) > silenceLevel {
+            if vDSP.meanSquare(samples[offset..<end]) > threshold {
                 first = first ?? offset
                 last = end
             }
@@ -119,7 +134,7 @@ struct TranscriptChunker: Sendable {
     }
 
     private mutating func take(through cut: Int) -> Output {
-        let span = Self.voicedSpan(in: open, 0..<cut)
+        let span = Self.voicedSpan(in: open, 0..<cut, threshold: threshold)
         let output: Output =
             if let span, span.count >= DictationAudioChunks.minimumSpeechSamples {
                 .final(chunk(span))
@@ -128,9 +143,18 @@ struct TranscriptChunker: Sendable {
             }
         open.removeFirst(cut)
         start += cut
+        measured = max(0, measured - cut)
         checked = 0
         previewed = 0
         return output
+    }
+
+    private mutating func trackNoise() {
+        while measured + Self.window <= open.count {
+            let level = vDSP.meanSquare(open[measured..<measured + Self.window])
+            noise = min(noise * Self.noiseRise, level)
+            measured += Self.window
+        }
     }
 
     private func chunk(_ span: Range<Int>) -> Chunk {

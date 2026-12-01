@@ -17,7 +17,7 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
 | `Model/LiveTranscript.swift` | `TranscriptSource`, `TranscriptSpeaker` and `LiveTranscript`: the merge of both sources' results, participant labels, cleanups and their renditions, the plain-text and Markdown exports, the file name |
 | `Model/TranscriberEvent.swift` | `TranscriberEvent`: one result of a source, volatile or final, with its words' times |
 | `Model/TranscriptChunker.swift` | `TranscriptChunker`: where a downloaded model's audio is cut into finals, the silence gate, when a preview is due, and a reply on the source's clock |
-| `Model/TranscriptEcho.swift` | Whether a microphone line is only the speakers overheard |
+| `Model/TranscriptEcho.swift` | What of a microphone line is only the speakers overheard, cut out of it |
 | `Model/VoiceFeatures.swift` | `VoiceFeatureExtractor`: 16 kHz audio to mel-cepstral frames through Accelerate |
 | `Model/SpeakerClustering.swift` | `VoiceStats`, `VoiceWindow`, `VoiceWindowBuilder` and `SpeakerClusterer`: windows of frames clustered online into voices |
 | `Model/SpeakerTimeline.swift` | `TranscriptWord` and `SpeakerTimeline`: who spoke in each window, and a final's split into its speakers |
@@ -146,8 +146,9 @@ streaming and no partial results, so the transcriber makes its own finals and pr
 - **Finals.** Every 250 ms of new audio the chunker looks for a cut: once the open audio is 2 s or
   longer and ends in a pause (`DictationAudioChunks.endsInPause`), or forcibly at 12 s, at the
   quietest moment of its last 3 s (`liveCut`). 12 s keeps a final one Parakeet window (15 s) and
-  bounds how late it arrives. Each cut is sent from its first to its last window above −50 dBFS,
-  padded by 0.3 s; one with none is **silence** and never reaches the model, so a quiet tap costs
+  bounds how late it arrives. Each cut is sent from its first to its last voiced 200 ms window,
+  padded by 0.3 s. Voiced is above −50 dBFS and 12 dB above the noise floor, which follows the
+  quietest window and creeps up 1% a window, so a call's comfort noise or room tone is never sent; one with none is **silence** and never reaches the model, so a quiet tap costs
   nothing, and a silent open stretch is dropped once it reaches 2 s.
 - **Previews.** Every 1.5 s, once at least 1 s is open and not silent, the open stretch is offered
   as a preview and its reply shown as the source's volatile. A source has **at most one request
@@ -227,16 +228,25 @@ deterministic.
 ### Echo
 
 With the microphone raw, a call on speakers reaches it twice: through the speakers and through the
-tap. `TranscriptEcho.isEcho` decides in text whether a final You line is only that, against the
-system finals that start from 15 s before it to 4 s after:
+tap. The overheard copy is heard worse — words dropped, inserted or misheard — and is often joined
+to the user's own words in one microphone line. `TranscriptEcho.remainder` cuts out what is echo
+and keeps the rest, against the system finals that start from 15 s before the line to 4 s after
+its end (a segment keeps its `end`; without one, 0.4 s a word is assumed):
 
-- a line of four words or more is an echo when 60% of its word **pairs** appear among theirs, so a
-  reply that reuses the question's words ("can you hear me" — "yes I can hear you") stays;
+- a line of four words or more is aligned with those finals in order (the longest common
+  subsequence), where a word of four letters or more matches with one letter in four different;
+  matched words in runs of at least three are echo, with one unmatched word inside a run taken
+  along. They are removed, and the line goes if fewer than two words are left, so "Nicht schlecht.
+  20 Millisekunden zingerade …" keeps "Nicht schlecht." and a reply that reuses the question's
+  words ("can you hear me" — "yes I can hear you") stays whole;
 - a line of up to three words is an echo only as an exact phrase inside a system line starting
   within 3 s, since "yes" and "okay" are said by both sides.
 
-Words are lowercased letters and digits. The check runs after every final from either source, so
-the order the two transcribers deliver in does not matter, and a cleaned line is never dropped.
+Words are lowercased letters and digits, punctuation dropped. The check runs after every final from
+either source, so the order the two transcribers deliver in does not matter, and a cleaned line is
+never touched. Apple's own echo cancellation cannot be used instead: voice processing in Blitz
+changes the built-in microphone's stream for every other app, and a call app that reads it raw —
+Zoom, Teams — then hears near-silence.
 
 ## Participants
 
@@ -248,21 +258,27 @@ The tap mixes every remote voice into one stream, and macOS has no diarization A
   from 80 Hz to 7.6 kHz through `vDSP.DiscreteFourierTransform`, and keeps cepstral coefficients
   c1–c19 with each frame's level. c0 is loudness, not voice.
 - **Windows.** `VoiceWindowBuilder` takes 1.5 s of frames every 0.5 s and keeps the frames within
-  20 dB of the window's loudest and above −65 dBFS. Under half a second of such speech the window has
-  no voice; otherwise its frames become a `VoiceStats`, a diagonal Gaussian.
+  20 dB of the window's loudest, above −65 dBFS and 12 dB above the noise floor — the lowest of the
+  last 20 windows' tenth-percentile levels, measured before pre-emphasis, which would lift hiss
+  towards the voice. Under half a second of such speech the window has no voice, so comfort noise
+  and room tone never become a voice of their own; otherwise its frames become a `VoiceStats`, a
+  diagonal Gaussian.
 - **Clustering.** `SpeakerClusterer` compares a window with each voice by symmetric KL divergence per
-  dimension. Below 0.45 it joins the nearest voice. Above, it waits as a candidate, since one window
-  may straddle a change of speaker: a second far window close to it opens a new voice for both,
-  otherwise the candidate joins its nearest. Two voices that drift within 0.12 of each other merge,
-  the younger into the older, and a voice remembers about 30 s of frames so it can adapt. At most
-  eight voices. The thresholds were tuned on synthesized speech, plain and narrowband.
+  dimension. Below 0.45 it joins the nearest voice. Above, it waits as a candidate: three agreeing
+  candidates — 2.5 s, longer than a turn's ragged start — open a new voice, the first one included;
+  otherwise they join their nearest voice, or none before any voice exists. Each voice keeps a recent
+  model of about 30 s, which windows are compared with, and a model of everything it said; two whose
+  whole models come within 0.16 merge, the younger into the older. A voice still under 12 windows
+  45 s after it opened, or when the recording stops, folds into its nearest, so one person's odd
+  moment never stays a participant of its own. At most eight voices. The thresholds were tuned on
+  synthesized speech, plain, narrowband and with noise, and on a simulated one-on-one call.
 - **Timeline.** Each window's voice lands in `SpeakerTimeline` on the main actor, which knows how far
   every window is settled and which voice spoke last.
 
 A **system final** waits — up to 3 s, in case the audio stopped — until the windows 1.5 s past its
 end are settled, then `parts(of:text:start:end:offset:)` gives each word the voice of the nearest
 window centre within 1 s of its middle. A word with none takes its neighbour's, consecutive words of
-one voice form a turn, and a turn under 0.8 s folds into its longer neighbour, so window blur at a
+one voice form a turn, and a turn under 1.2 s folds into its longer neighbour, so window blur at a
 change of speaker never makes a one-word turn. A result with no word times takes the voice at its
 middle; with no voice anywhere, the words are **System**. A **volatile** takes the latest voice, so
 words in progress sit under the speaker already talking. A merge relabels the transcript at once.
@@ -382,7 +398,10 @@ Either rendition counts as kept for the close and start questions, since both ca
 `SpeechModelWire`, `AppSettingsKey`, `SettingsFileKey` and `SettingsBackupCoverage`. It covers
 volatile replacement and identity, finals, blank results, interleaving and ties, a moving volatile,
 emptiness, multi-part finals, relabelling and participant numbering, echoes in either order and
-short lines, the extractor on tones and silence, windows, clustering and its candidate rule, the
+short lines, echo cut out of a line with the user's words kept, a re-heard line with words changed,
+a long line reaching its echo by its end, the extractor on tones and silence, windows and steady
+noise, clustering with its three-window opening, the first voice included, and folding minor voices
+while running and at the stop, the chunker's hum gate, the
 timeline's settling, merging and splitting of a final, both exports and the file name in two time
 zones, cleanups and both renditions, the planner's readiness, chunking and keeping, the prompt's
 context and reply parsing, the chunker's silence gate and voiced span, its pause, forced and silent

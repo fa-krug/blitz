@@ -29,6 +29,8 @@ struct LiveTranscript: Sendable, Equatable {
         var start: Duration
         var text: String
         var isFinal: Bool
+        /// Where the words stop, which a long line's echo check needs; nil where nothing said.
+        var end: Duration?
     }
 
     /// A model's rewrite of one speaker's contiguous finals, which themselves stay raw.
@@ -47,6 +49,14 @@ struct LiveTranscript: Sendable, Equatable {
         let speaker: TranscriptSpeaker
         let start: Duration
         let text: String
+        var end: Duration?
+
+        init(speaker: TranscriptSpeaker, start: Duration, text: String, end: Duration? = nil) {
+            self.speaker = speaker
+            self.start = start
+            self.text = text
+            self.end = end
+        }
     }
 
     /// Consecutive segments of one speaker, as the view and both exports show them.
@@ -102,7 +112,8 @@ struct LiveTranscript: Sendable, Equatable {
             let id = reusedID ?? UUID()
             reusedID = nil
             let segment = Segment(
-                id: id, speaker: part.speaker, start: part.start, text: trimmed, isFinal: isFinal)
+                id: id, speaker: part.speaker, start: part.start, text: trimmed, isFinal: isFinal,
+                end: part.end)
             let index = segments.lastIndex { $0.start <= part.start }.map { $0 + 1 } ?? 0
             segments.insert(segment, at: index)
             dropCleanup(splitAt: index)
@@ -221,17 +232,21 @@ struct LiveTranscript: Sendable, Equatable {
     private mutating func dropEchoes(near start: Duration) {
         let candidates = segments.filter {
             $0.speaker == .you && $0.isFinal && !isCleaned($0.id)
-                && $0.start >= start - TranscriptEcho.lookahead
-                && $0.start <= start + TranscriptEcho.lookback
+                && start >= $0.start - TranscriptEcho.lookback
+                && start <= $0.start + TranscriptEcho.reach(of: $0)
         }
         for heard in candidates {
+            let reach = TranscriptEcho.reach(of: heard)
             let played = segments.filter {
                 $0.speaker.source == .system && $0.isFinal
                     && $0.start >= heard.start - TranscriptEcho.lookback
-                    && $0.start <= heard.start + TranscriptEcho.lookahead
+                    && $0.start <= heard.start + reach
             }
-            guard TranscriptEcho.isEcho(heard: heard, of: played) else { continue }
-            segments.removeAll { $0.id == heard.id }
+            let remainder = TranscriptEcho.remainder(heard: heard, of: played)
+            guard remainder != heard.text,
+                let index = segments.firstIndex(where: { $0.id == heard.id })
+            else { continue }
+            if let remainder { segments[index].text = remainder } else { segments.remove(at: index) }
         }
     }
 

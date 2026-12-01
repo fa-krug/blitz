@@ -13,7 +13,7 @@ struct SpeakerTimeline: Sendable {
     /// A word takes the voice of the nearest window centre no further than this from it.
     static let reach: Duration = .seconds(1)
     /// A shorter stretch of one voice between others is the window blur at a turn, not a turn.
-    static let shortestTurn: Duration = .milliseconds(800)
+    static let shortestTurn: Duration = .milliseconds(1_200)
 
     private var speakers: [Int: Int] = [:]
     private var settled: Set<Int> = []
@@ -66,7 +66,10 @@ struct SpeakerTimeline: Sendable {
     ) -> [LiveTranscript.Part] {
         guard !words.isEmpty else {
             let speaker = self.speaker(at: (start + end) / 2).map(TranscriptSpeaker.participant)
-            return [LiveTranscript.Part(speaker: speaker ?? .system, start: start + offset, text: text)]
+            return [
+                LiveTranscript.Part(
+                    speaker: speaker ?? .system, start: start + offset, text: text, end: end + offset)
+            ]
         }
         var turns = Self.turns(words.map { (word: $0, speaker: speaker(at: ($0.start + $0.end) / 2)) })
         Self.absorbShortTurns(&turns)
@@ -74,7 +77,7 @@ struct SpeakerTimeline: Sendable {
             LiveTranscript.Part(
                 speaker: turn.speaker.map(TranscriptSpeaker.participant) ?? .system,
                 start: turn.words[0].start + offset,
-                text: turn.words.map(\.text).joined())
+                text: turn.words.map(\.text).joined(), end: (turn.words.last?.end ?? end) + offset)
         }
     }
 
