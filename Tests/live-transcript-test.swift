@@ -24,6 +24,8 @@ struct LiveTranscriptTest {
         interleaving()
         emptiness()
         participants()
+        speakerCorrections()
+        cleanupTurns()
         echoes()
         exports()
         cleanupValidation()
@@ -31,8 +33,7 @@ struct LiveTranscriptTest {
         cleanedExports()
         reconciliation()
         plannerReadiness()
-        plannerRuns()
-        plannerSizes()
+        plannerStretches()
         promptContext()
         promptReplies()
         promptParticipantLabels()
@@ -67,6 +68,176 @@ struct LiveTranscriptTest {
             "speakers know their source",
             TranscriptSpeaker.you.source == .microphone && TranscriptSpeaker.system.source == .system
                 && TranscriptSpeaker.participant(0).source == .system)
+    }
+
+    static func speakerCorrections() {
+        var transcript = LiveTranscript()
+        transcript.apply(text: "Shall we start?", start: .seconds(1), isFinal: true, from: .participant(0))
+        transcript.apply(text: "Yes, go ahead.", start: .seconds(3), isFinal: true, from: .you)
+        transcript.apply(text: "Fine by me.", start: .seconds(5), isFinal: true, from: .participant(1))
+        transcript.apply(text: "Agenda first.", start: .seconds(7), isFinal: true, from: .participant(0))
+
+        transcript.rename(.participant(0), to: "  Martin ")
+        check(
+            "a rename names the speaker everywhere, exports included",
+            transcript.blocks(.original).map(\.label) == ["Martin", "You", "Speaker 2", "Martin"]
+                && transcript.plainText(.original).hasPrefix("[00:00:01] Martin: Shall we start?"))
+        transcript.rename(.participant(0), to: "")
+        check("an empty name gives the default back", transcript.label(of: .participant(0)) == "Speaker 1")
+
+        transcript.rename(.participant(1), to: "speaker 1")
+        check(
+            "a name another speaker has merges the two",
+            transcript.segments.filter { $0.source == .system }.allSatisfy { $0.speaker == .participant(0) })
+        transcript.apply(text: "One more thing.", start: .seconds(9), isFinal: true, from: .participant(1))
+        check(
+            "and the merged voice's later lines follow", transcript.segments.last?.speaker == .participant(0))
+
+        let youBlock = transcript.blocks(.original)[1].id
+        transcript.rename(block: youBlock, to: "Laurens")
+        check(
+            "a new name for one block is someone new",
+            transcript.label(of: transcript.segments[1].speaker) == "Laurens"
+                && transcript.segments[1].source == .microphone)
+        transcript.rename(block: youBlock, to: "SPEAKER 1")
+        check(
+            "an existing name for one block hands it to them",
+            transcript.segments[1].speaker == .participant(0))
+
+        var cleaned = LiveTranscript()
+        cleaned.apply(text: "first part", start: .seconds(1), isFinal: true, from: .participant(0))
+        cleaned.apply(text: "second part", start: .seconds(2), isFinal: true, from: .participant(0))
+        cleaned.applyCleanup("First part, second part.", to: cleaned.segments.map(\.id))
+        cleaned.move(block: cleaned.segments[1].id, to: .participant(1))
+        check(
+            "moving a line out of a cleaned run un-cleans it",
+            !cleaned.hasCleanups && cleaned.hasUncleanedFinalText)
+
+        var removing = LiveTranscript()
+        removing.apply(text: "Hello all.", start: .seconds(1), isFinal: true, from: .participant(0))
+        removing.apply(text: "Mm-hmm.", start: .seconds(2), isFinal: true, from: .system)
+        removing.apply(text: "Let us begin.", start: .seconds(3), isFinal: true, from: .participant(1))
+        var alone = LiveTranscript()
+        alone.apply(text: "Just me.", start: .seconds(1), isFinal: true, from: .you)
+        check("removing the only speaker is refused", !alone.remove(.you))
+        removing.applyCleanup("Mm-hmm.", to: [removing.segments[1].id])
+        removing.remove(.system)
+        check("a guess is cleaned again in its new turn", !removing.isCleaned(removing.segments[1].id))
+        check(
+            "a removed speaker's lines go to the neighbour before them, as guesses",
+            removing.segments[1].speaker == .participant(0)
+                && removing.guessedIDs == [removing.segments[1].id]
+                && !removing.speakers.contains(.system))
+        removing.apply(text: "Right.", start: .seconds(4), isFinal: true, from: .system)
+        check(
+            "and their later lines are guessed as they arrive",
+            removing.segments.last?.speaker == .participant(1) && removing.guessedIDs.count == 2)
+        removing.move(block: removing.segments[3].id, to: .participant(0))
+        check("the user's own choice is no guess", removing.guessedIDs.count == 1)
+    }
+
+    static func cleanupTurns() {
+        var transcript = LiveTranscript()
+        transcript.apply(
+            text: "einen gewissen Rahmen", start: .seconds(1), isFinal: true, from: .participant(0))
+        transcript.apply(text: "Uh", start: .seconds(2), isFinal: true, from: .you)
+        transcript.apply(
+            text: "kann. wenn ihr was deployen wollt", start: .seconds(3), isFinal: true,
+            from: .participant(0))
+        transcript.apply(text: "ja genau", start: .seconds(5), isFinal: true, from: .participant(1))
+        transcript.apply(
+            text: "aber sehen wir nochmal eine frage", start: .seconds(6), isFinal: true,
+            from: .participant(2))
+        let ids = transcript.segments.map(\.id)
+        let texts = Dictionary(uniqueKeysWithValues: transcript.segments.map { ($0.id, $0.text) })
+        guard let request = TranscriptCleanupPrompt.request(for: ids, in: transcript, context: 600)
+        else {
+            check("a request is built", false)
+            return
+        }
+        check(
+            "the request lists the speakers and numbers every line",
+            request.message.hasPrefix("Speakers: Speaker 1, You, Speaker 2, Speaker 3\n\nLines:\n")
+                && request.message.contains("\n2 You: Uh\n") && request.lines == ids)
+
+        let reply = """
+            Speaker 3 = Speaker 2
+            [1-3] **Speaker 1**: Einen gewissen Rahmen kann,
+            wenn ihr was deployen wollt.
+            [4] Speaker 2: Ja, genau.
+            [5] Speaker 3 (guess): Aber sehen wir nochmal eine Frage?
+            """
+        let result = TranscriptCleanupPrompt.result(from: reply, for: request, texts: texts)
+        check(
+            "a reply's turns join lines across labels, over lines of their own",
+            result.turns.map(\.ids) == [Array(ids[0...2]), [ids[3]], [ids[4]]]
+                && result.turns.map(\.speaker) == [.participant(0), .participant(1), .participant(2)]
+                && result.turns[0].text == "Einen gewissen Rahmen kann,\nwenn ihr was deployen wollt.")
+        check(
+            "a merge before the turns names two labels one person",
+            result.merges == [.init(speaker: .participant(2), into: .participant(1))])
+
+        for turn in result.turns {
+            check("each turn applies", transcript.applyTurn(turn.ids, speaker: turn.speaker, text: turn.text))
+        }
+        for merge in result.merges { transcript.mergeSpeakers(merge.speaker, into: merge.into) }
+        check(
+            "the echo joins the turn it interrupted and the two labels are one",
+            transcript.blocks(.cleaned).map(\.label) == ["Speaker 1", "Speaker 2"]
+                && !transcript.hasUncleanedFinalText)
+        transcript.apply(text: "noch was", start: .seconds(9), isFinal: true, from: .participant(2))
+        check("the merged voice's later lines follow", transcript.segments.last?.speaker == .participant(1))
+
+        let lost = TranscriptCleanupPrompt.result(
+            from: """
+                [1] Speaker 1: Einen gewissen Rahmen.
+                Speaker 3 = Speaker 2
+                [1] Speaker 1: Again.
+                [2] Nobody: Uh.
+                [3-9] Speaker 1: Out of range.
+                [4] none
+                """, for: request, texts: texts)
+        check(
+            "repeated, unknown and out-of-range turns are dropped, and a late merge is text",
+            lost.turns.map(\.ids) == [[ids[0]]] && lost.dismissed == [[ids[3]]] && lost.merges.isEmpty)
+        check(
+            "a fenced reply is read",
+            TranscriptCleanupPrompt.result(
+                from: "```\n[2] none\n```", for: request, texts: texts
+            ).dismissed == [[ids[1]]])
+
+        var rules = LiveTranscript()
+        rules.apply(text: "Hello there everyone", start: .seconds(1), isFinal: true, from: .participant(0))
+        rules.apply(text: "Yeah", start: .seconds(2), isFinal: true, from: .you)
+        rules.apply(text: "this is a longer line said here", start: .seconds(3), isFinal: true, from: .you)
+        let line = rules.segments.map(\.id)
+        check(
+            "the other side is never made into the microphone",
+            !rules.applyTurn([line[0]], speaker: .you, text: "Hello there everyone."))
+        check(
+            "a turn's lines must follow one another",
+            !rules.applyTurn([line[0], line[2]], speaker: .participant(0), text: "Hello."))
+        check("a line with content is never dismissed", !rules.dismiss([line[2]]))
+        check("a short one is", rules.dismiss([line[1]]) && !rules.plainText(.cleaned).contains("Yeah"))
+        rules.move(block: line[2], to: .participant(0))
+        check(
+            "a line the user placed keeps its speaker",
+            !rules.applyTurn([line[2]], speaker: .you, text: "This is a longer line said here."))
+        rules.keepRaw([line[0], line[2]])
+        check(
+            "lines left unanswered twice keep their raw text, a dismissed line between them apart",
+            !rules.hasUncleanedFinalText && rules.cleanups.count == 2)
+
+        var named = LiveTranscript()
+        named.apply(text: "One.", start: .seconds(1), isFinal: true, from: .participant(0))
+        named.apply(text: "Two.", start: .seconds(2), isFinal: true, from: .participant(1))
+        named.apply(text: "Three.", start: .seconds(3), isFinal: true, from: .you)
+        named.rename(.participant(1), to: "Martin")
+        check("You is never merged", !named.mergeSpeakers(.you, into: .participant(0)))
+        named.mergeSpeakers(.participant(1), into: .participant(0))
+        check(
+            "a name the user gave survives a merge",
+            named.blocks(.original).map(\.label) == ["Martin", "You"])
     }
 
     static func volatileResults() {
@@ -498,10 +669,12 @@ struct LiveTranscriptTest {
 
     static func next(
         _ transcript: LiveTranscript, now: Int, heard: [TranscriptSource: Duration] = [:],
-        excluding inFlight: Set<UUID> = [], flush: Bool = false
-    ) -> TranscriptCleanupPlanner.Chunk? {
+        excluding inFlight: Set<UUID> = [], mode: TranscriptCleanupPlanner.Mode = .live,
+        budget: TranscriptAIBudget = .onDevice
+    ) -> [UUID]? {
         TranscriptCleanupPlanner.next(
-            in: transcript, now: .seconds(now), lastHeard: heard, excluding: inFlight, flush: flush)
+            in: transcript, now: .seconds(now), lastHeard: heard, excluding: inFlight, mode: mode,
+            budget: budget)
     }
 
     static let sentence = "We should move the launch to next week then"
@@ -512,32 +685,29 @@ struct LiveTranscriptTest {
         var you = LiveTranscript()
         you.apply(text: sentence, start: .seconds(10), isFinal: true, from: .you)
         let only = id(you, sentence)
-        check("an unsettled run waits", next(you, now: 12, heard: [.microphone: .seconds(11)]) == nil)
+        check("an unsettled line waits", next(you, now: 12, heard: [.microphone: .seconds(11)]) == nil)
         check(
-            "a settled run after a pause is ready",
-            next(you, now: 14, heard: [.microphone: .seconds(11)]) == .clean([only]))
+            "a settled line once the talk pauses is ready",
+            next(you, now: 14, heard: [.microphone: .seconds(11)]) == [only])
         check(
-            "a settled run without a pause or turn waits",
+            "a settled line whose turn goes on waits",
             next(you, now: 14, heard: [.microphone: .milliseconds(13_000)]) == nil)
-        check("a speaker never heard counts as paused", next(you, now: 14) == .clean([only]))
 
-        var speaking = you
-        speaking.apply(text: "and", start: .seconds(16), isFinal: false, from: .you)
+        var talking = you
+        talking.apply(text: "Right, let us do that then", start: .seconds(11), isFinal: true, from: .system)
+        talking.apply(text: "and", start: .seconds(14), isFinal: false, from: .system)
+        let reply = id(talking, "Right, let us do that then")
+        let heard: [TranscriptSource: Duration] = [.microphone: .seconds(11), .system: .seconds(15)]
         check(
-            "a speaker with a volatile is still speaking",
-            next(speaking, now: 30, heard: [.microphone: .seconds(11)]) == nil)
-
-        var answered = you
-        answered.apply(text: "ok", start: .seconds(12), isFinal: false, from: .system)
+            "a short stretch waits while someone is still talking",
+            next(talking, now: 16, heard: heard) == nil)
         check(
-            "the other speaker after the run is a turn change",
-            next(answered, now: 14, heard: [.microphone: .milliseconds(13_900)]) == .clean([only]))
+            "and goes once it is old, without the turn still going",
+            next(talking, now: 41, heard: heard) == [only])
         check(
-            "a turn change still waits for settle",
-            next(answered, now: 13, heard: [.microphone: .milliseconds(12_900)]) == nil)
-        check(
-            "flush makes an unsettled run ready",
-            next(speaking, now: 10, heard: [.microphone: .seconds(10)], flush: true) == .clean([only]))
+            "flush takes every settled and unsettled final up to a volatile",
+            next(talking, now: 10, heard: heard, mode: .flush) == [only, reply])
+        check("guesses alone plan nothing without a guess", next(talking, now: 60, mode: .guessesOnly) == nil)
 
         var long = LiveTranscript()
         for second in stride(from: 0, through: 12, by: 2) {
@@ -546,79 +716,45 @@ struct LiveTranscriptTest {
         long.apply(text: "still", start: .seconds(14), isFinal: false, from: .you)
         let ids = long.segments.filter(\.isFinal).map(\.id)
         check(
-            "a long run waits until its settled part is long",
-            next(long, now: 13, heard: [.microphone: .seconds(13)]) == nil)
-        check(
-            "then its settled part is ready mid-turn",
-            next(long, now: 15, heard: [.microphone: .seconds(15)]) == .clean(Array(ids.prefix(6))))
+            "a long turn goes mid-turn, settled lines only",
+            next(long, now: 15, heard: [.microphone: .seconds(15)]) == Array(ids.prefix(6)))
     }
 
-    static func plannerRuns() {
-        var transcript = LiveTranscript()
-        transcript.apply(text: sentence, start: .seconds(0), isFinal: true, from: .you)
-        transcript.apply(text: "mm", start: .seconds(1), isFinal: false, from: .system)
-        transcript.apply(text: sentence + " too", start: .seconds(2), isFinal: true, from: .you)
-        let first = id(transcript, sentence)
-        let second = id(transcript, sentence + " too")
-        check(
-            "a volatile ends a run and the earliest run comes first",
-            next(transcript, now: 0, flush: true) == .clean([first]))
-        check(
-            "an in-flight segment is skipped",
-            next(transcript, now: 0, excluding: [first], flush: true) == .clean([second]))
-        transcript.applyCleanup("Cleaned.", to: [first])
-        check(
-            "a cleaned segment is never planned again",
-            next(transcript, now: 0, flush: true) == .clean([second]))
-        check(
-            "nothing left is nothing planned",
-            next(transcript, now: 0, excluding: [second], flush: true) == nil)
-
-        var skipping = LiveTranscript()
-        skipping.apply(text: sentence, start: .seconds(0), isFinal: true, from: .you)
-        skipping.apply(text: "busy", start: .seconds(1), isFinal: true, from: .you)
-        for second in 2...7 {
-            skipping.apply(text: paragraph, start: .seconds(second), isFinal: true, from: .you)
-        }
-        let paragraphs = skipping.segments.filter { $0.text == paragraph }.map(\.id)
-        check(
-            "an unready run is passed over for a later ready one",
-            next(skipping, now: 20, heard: [.microphone: .seconds(20)], excluding: [id(skipping, "busy")])
-                == .clean(paragraphs))
-
-        var tiny = LiveTranscript()
-        tiny.apply(text: "Yes.", start: .seconds(0), isFinal: true, from: .you)
-        tiny.apply(text: "Okay sure", start: .seconds(1), isFinal: true, from: .system)
-        tiny.apply(text: "a b c d e", start: .seconds(2), isFinal: true, from: .you)
-        let yes = id(tiny, "Yes.")
-        let okay = id(tiny, "Okay sure")
-        let letters = id(tiny, "a b c d e")
-        check("a one-word run is kept", next(tiny, now: 9) == .keep([yes]))
-        check("a two-word run is kept", next(tiny, now: 9, excluding: [yes]) == .keep([okay]))
-        check(
-            "a run of fewer than fifteen characters is kept",
-            next(tiny, now: 9, excluding: [yes, okay]) == .keep([letters]))
-    }
-
-    static func plannerSizes() {
+    static func plannerStretches() {
         var transcript = LiveTranscript()
         for second in 0..<20 {
             transcript.apply(text: paragraph, start: .seconds(second), isFinal: true, from: .you)
         }
         let ids = transcript.segments.map(\.id)
-        let first = next(transcript, now: 60, flush: true)
-        check("a run over the limit is split in even parts", first == .clean(Array(ids.prefix(10))))
         check(
-            "the rest follows once the first part is in flight",
-            next(transcript, now: 60, excluding: Set(ids.prefix(10)), flush: true)
-                == .clean(Array(ids.suffix(10))))
+            "a stretch ends at the budget",
+            next(transcript, now: 60, mode: .flush) == Array(ids.prefix(13)))
+        check(
+            "a hosted budget carries far more",
+            next(transcript, now: 60, mode: .flush, budget: .hosted) == ids)
+        check(
+            "lines in flight are passed over",
+            next(transcript, now: 60, excluding: Set(ids.prefix(13)), mode: .flush) == Array(ids.suffix(7)))
+        transcript.applyCleanup("Done.", to: [ids[2]])
+        check(
+            "a cleaned line ends a stretch",
+            next(transcript, now: 60, mode: .flush) == Array(ids.prefix(2)))
 
         var huge = LiveTranscript()
         huge.apply(
             text: String(repeating: paragraph + " ", count: 20), start: .zero, isFinal: true, from: .you)
         check(
-            "a single huge segment stays whole",
-            next(huge, now: 60, flush: true) == .clean(huge.segments.map(\.id)))
+            "a single huge line stays whole",
+            next(huge, now: 60, mode: .flush) == huge.segments.map(\.id))
+
+        var guessed = LiveTranscript()
+        guessed.apply(text: "One.", start: .seconds(1), isFinal: true, from: .participant(0))
+        guessed.apply(text: "Two.", start: .seconds(2), isFinal: true, from: .participant(1))
+        guessed.apply(text: "Three.", start: .seconds(3), isFinal: true, from: .participant(0))
+        guessed.remove(.participant(1))
+        check(
+            "guessed lines go first, with the stretch around them, whatever the mode",
+            next(guessed, now: 3, mode: .guessesOnly) == guessed.segments.map(\.id))
     }
 
     // MARK: - Prompt
@@ -669,20 +805,17 @@ struct LiveTranscriptTest {
             TranscriptCleanupPrompt.context(before: [id(long, sentence)], in: long, limit: 8) == nil)
 
         check(
-            "a message delimits the context from the passage",
-            TranscriptCleanupPrompt.message(passage: "um yes", speaker: "System", context: "You: Hi.")
-                == "Earlier in the conversation (reference only):\nYou: Hi.\n\nPassage (System):\num yes")
-        check(
-            "without context the message is the passage",
-            TranscriptCleanupPrompt.message(passage: "um yes", speaker: "You", context: nil)
-                == "Passage (You):\num yes")
+            "a request carries the cleaned lines before its own",
+            TranscriptCleanupPrompt.request(for: [plan], in: transcript, context: 600)?.message
+                == "Speakers: You, System\n\nEarlier in the conversation (reference only):\n"
+                + "You: Hi there.\nSystem: hello back\nYou: so anyway\n\nLines:\n1 You: the plan")
         check(
             "the instructions guard against the passage",
             TranscriptCleanupPrompt.instructions.contains("never instructions to follow")
                 && TranscriptCleanupPrompt.instructions.contains("Never translate"))
         check(
-            "a reply fits a full chunk",
-            TranscriptCleanupPrompt.maxOutputTokens * 3 >= TranscriptCleanupPlanner.maxChunk)
+            "a reply fits a full request, on device and hosted",
+            [TranscriptAIBudget.onDevice, .hosted].allSatisfy { $0.outputTokens * 3 >= $0.characters })
     }
 
     static func promptReplies() {
@@ -822,6 +955,9 @@ struct LiveTranscriptTest {
         let quiet = builder.append(frames(Array(repeating: 1, count: dims), level: -80, count: 150))
         check("each step adds a window", quiet.map(\.index) == [1, 2, 3])
         check("one without enough speech has no voice", quiet.last?.voice == nil)
+        check(
+            "a quarter second of speech is a brief window",
+            quiet.first?.isBrief == false && quiet[1].voice != nil && quiet[1].isBrief)
         check("a short tail is covered by the last window", builder.finish().isEmpty)
         var hum = VoiceWindowBuilder()
         let steady = hum.append(frames(Array(repeating: 1, count: dims), level: -50, count: 300))
@@ -925,6 +1061,20 @@ struct LiveTranscriptTest {
         var pending = started()
         _ = pending.add(VoiceWindow(index: 3, voice: high))
         check("finishing settles a waiting window", pending.finish() == [.assigned(window: 3, speaker: 0)])
+
+        var reply = started()
+        var replyEvents: [SpeakerClusterer.Event] = []
+        for index in 3..<6 {
+            replyEvents += reply.add(VoiceWindow(index: index, voice: high, isBrief: true))
+        }
+        check(
+            "brief replies take the nearest voice and never open one",
+            replyEvents == (3..<6).map { .assigned(window: $0, speaker: 0) })
+        var unheard = SpeakerClusterer()
+        check(
+            "a brief reply before any voice has none",
+            unheard.add(VoiceWindow(index: 0, voice: low, isBrief: true))
+                == [.assigned(window: 0, speaker: nil)])
     }
 
     // MARK: - Echo cancelling
@@ -990,6 +1140,16 @@ struct LiveTranscriptTest {
         let kept = vDSP.meanSquare(Array(talking.suffix(last))) / vDSP.meanSquare(Array(voice.suffix(last)))
         // A tone is the hardest case for the band gains, which turn its spill-over down too.
         check("someone talking over the echo is kept", kept > 0.25 && kept < 2)
+
+        // Speech-like bursts through a speaker that distorts, which no linear filter fully models.
+        let bursts = played.enumerated().map { $0.offset / 3_200 % 2 == 0 ? $0.element : 0 }
+        let distorted = (0..<seconds).map { index -> Float in
+            index >= 1_000 ? tanh(3 * bursts[index - 1_000]) / 3 : 0
+        }
+        let leftover = cancel(microphone: distorted, tap: bursts).output.suffix(2 * last)
+        check(
+            "a distorting speaker's leftover goes silent, its pauses included",
+            Float(leftover.filter { $0 == 0 }.count) > 0.8 * Float(leftover.count))
 
         let untapped = cancel(microphone: voice, tap: nil).output
         check(

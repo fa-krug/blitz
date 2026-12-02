@@ -35,6 +35,8 @@ final class LiveTranscriptCoordinator {
     private(set) var cleaningIDs: Set<UUID> = []
     /// A pass over everything left, from the button or after Stop, rather than the live trickle.
     private(set) var isCleaningUp = false
+    /// The block whose speaker the user is renaming, moving or removing.
+    private(set) var editingBlockID: UUID?
 
     /// A new value per session, so a cancelled or superseded run can never write the transcript.
     @ObservationIgnored private var token = UUID()
@@ -59,6 +61,8 @@ final class LiveTranscriptCoordinator {
     @ObservationIgnored private var cleanupFailed = false
     /// Recorded time of each source's latest result, which tells the planner a turn has paused.
     @ObservationIgnored private var lastHeard: [TranscriptSource: Duration] = [:]
+    /// Lines a reply left out once; left out again, they keep their raw text.
+    @ObservationIgnored private var retriedIDs: Set<UUID> = []
 
     init(settings: AppSettings, appIndex: AppIndex, speechModels: SpeechModelManager, core: AppCore) {
         self.settings = settings
@@ -416,7 +420,7 @@ final class LiveTranscriptCoordinator {
         token == session && cleanupGeneration == generation
     }
 
-    /// One chunk at a time; readiness is partly time, so an idle live worker polls the planner.
+    /// One stretch at a time; readiness is partly time, so an idle live worker polls the planner.
     private func runCleanup(session: UUID, generation: UUID) async {
         defer {
             if cleanupGeneration == generation {
@@ -426,54 +430,68 @@ final class LiveTranscriptCoordinator {
             }
         }
         while isCurrentCleanup(session, generation), !Task.isCancelled {
-            let flush = isCleaningUp
-            guard flush || wantsLiveCleanup else { return }
-            let chunk = TranscriptCleanupPlanner.next(
+            let mode: TranscriptCleanupPlanner.Mode =
+                isCleaningUp ? .flush : wantsLiveCleanup ? .live : .guessesOnly
+            let lines = TranscriptCleanupPlanner.next(
                 in: transcript, now: elapsed(at: Date()) ?? .zero, lastHeard: lastHeard,
-                excluding: cleaningIDs, flush: flush)
-            if let chunk {
-                guard await clean(chunk, session: session, generation: generation) else { return }
-            } else if flush {
+                excluding: cleaningIDs, mode: mode, budget: aiBudget)
+            if let lines {
+                guard await clean(lines, session: session, generation: generation) else { return }
+            } else if mode == .flush {
                 isCleaningUp = false
-            } else {
+            } else if mode == .live {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            } else {
+                return
             }
         }
     }
 
-    /// False when the worker must stop: it was let go, or the model failed.
-    private func clean(
-        _ chunk: TranscriptCleanupPlanner.Chunk, session: UUID, generation: UUID
-    ) async -> Bool {
-        switch chunk {
-        case .keep(let ids):
-            transcript.applyCleanup(rawText(of: ids), to: ids)
-            // A chunk the transcript refuses would be planned again at once, forever.
-            return ids.first.map { transcript.isCleaned($0) } ?? false
-        case .clean(let ids):
-            guard let first = ids.first,
-                let speaker = transcript.segments.first(where: { $0.id == first })?.speaker
-            else { return false }
-            let label = transcript.label(of: speaker)
-            let raw = rawText(of: ids)
-            cleaningIDs = Set(ids)
-            let context = TranscriptCleanupPrompt.context(before: ids, in: transcript)
-            do {
-                let provider = try core.liveTranscriptCleanupProvider()
-                let cleaned = try await TranscriptCleanupRunner.clean(
-                    passage: raw, speaker: label, context: context, using: provider)
-                guard isCurrentCleanup(session, generation) else { return false }
-                cleaningIDs = []
-                // An unusable reply stores the raw text, so the chunk is not asked for again.
-                transcript.applyCleanup(cleaned ?? raw, to: ids)
-                return true
-            } catch {
-                guard isCurrentCleanup(session, generation), !Task.isCancelled else { return false }
-                cleaningIDs = []
-                reportCleanupFailure(error)
-                return false
-            }
+    /// Hosted models take far more per request than Apple's on-device one.
+    private var aiBudget: TranscriptAIBudget {
+        core.aiSettings.liveTranscriptCleanupRoute == .appleIntelligence ? .onDevice : .hosted
+    }
+
+    /// One request sorts the lines into turns and cleans them; false when the worker must stop.
+    private func clean(_ ids: [UUID], session: UUID, generation: UUID) async -> Bool {
+        let budget = aiBudget
+        guard
+            let request = TranscriptCleanupPrompt.request(
+                for: ids, in: transcript, context: budget.context)
+        else { return false }
+        let texts = Dictionary(
+            transcript.segments.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+        cleaningIDs = Set(ids)
+        do {
+            let provider = try core.liveTranscriptCleanupProvider()
+            let result = try await TranscriptCleanupRunner.clean(
+                request, texts: texts, maxOutputTokens: budget.outputTokens, using: provider)
+            guard isCurrentCleanup(session, generation) else { return false }
+            cleaningIDs = []
+            apply(result, to: ids)
+            return true
+        } catch {
+            guard isCurrentCleanup(session, generation), !Task.isCancelled else { return false }
+            cleaningIDs = []
+            reportCleanupFailure(error)
+            return false
         }
+    }
+
+    /// A line the reply lost goes round once more, then keeps its raw text so nothing loops.
+    private func apply(_ result: TranscriptCleanupPrompt.Result, to ids: [UUID]) {
+        var answered: Set<UUID> = []
+        for turn in result.turns
+        where transcript.applyTurn(turn.ids, speaker: turn.speaker, text: turn.text) {
+            answered.formUnion(turn.ids)
+        }
+        for dismissed in result.dismissed where transcript.dismiss(dismissed) {
+            answered.formUnion(dismissed)
+        }
+        for merge in result.merges { transcript.mergeSpeakers(merge.speaker, into: merge.into) }
+        let lost = ids.filter { !answered.contains($0) }
+        transcript.keepRaw(lost.filter(retriedIDs.contains))
+        retriedIDs.formUnion(lost)
     }
 
     /// A full pass always says why it stopped; the live worker says so once per session.
@@ -484,10 +502,53 @@ final class LiveTranscriptCoordinator {
         cleanupFailed = true
     }
 
-    private func rawText(of ids: [UUID]) -> String {
-        let texts = Dictionary(
-            transcript.segments.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
-        return ids.compactMap { texts[$0] }.joined(separator: " ")
+    // MARK: - Speakers
+
+    func editSpeaker(of blockID: UUID) {
+        editingBlockID = editingBlockID == blockID ? nil : blockID
+    }
+
+    func endSpeakerEdit() {
+        editingBlockID = nil
+    }
+
+    /// Everyone the block could be handed to, with what the transcript calls them.
+    var speakerChoices: [(speaker: TranscriptSpeaker, label: String)] {
+        transcript.speakers.map { ($0, transcript.label(of: $0)) }
+    }
+
+    func renameSpeaker(_ speaker: TranscriptSpeaker, to name: String) {
+        transcript.rename(speaker, to: name)
+        editingBlockID = nil
+    }
+
+    func renameBlock(_ blockID: UUID, to name: String) {
+        transcript.rename(block: blockID, to: name)
+        editingBlockID = nil
+    }
+
+    func moveBlock(_ blockID: UUID, to speaker: TranscriptSpeaker) {
+        transcript.move(block: blockID, to: speaker)
+        editingBlockID = nil
+    }
+
+    /// Each line goes to a neighbour at once; with AI on, the model then decides them in turn.
+    func removeSpeaker(_ speaker: TranscriptSpeaker) {
+        editingBlockID = nil
+        guard transcript.remove(speaker) else {
+            core.showMessage("Nobody else is in the transcript", tone: .neutral)
+            return
+        }
+        if settings.aiEnabled { wakeCleanup() }
+    }
+
+    /// Escape first leaves a speaker edit, and only then closes the window.
+    func escape() {
+        guard editingBlockID == nil else {
+            editingBlockID = nil
+            return
+        }
+        close()
     }
 
     // MARK: - The window
@@ -589,8 +650,10 @@ final class LiveTranscriptCoordinator {
         startedAt = nil
         duration = nil
         rendition = .cleaned
+        editingBlockID = nil
         cleanupFailed = false
         lastHeard = [:]
+        retriedIDs = []
     }
 
     private func releaseSession() {

@@ -1,10 +1,14 @@
 import Foundation
 
-/// Picks the next run of one speaker's finals to hand a model, or to keep raw as its own cleanup.
+/// Picks the next stretch of finals a model cleans and sorts by speaker in one request.
 enum TranscriptCleanupPlanner {
-    enum Chunk: Equatable {
-        case clean([UUID])
-        case keep([UUID])
+    enum Mode: Sendable {
+        /// The recording runs, so only settled lines whose turn is over are ready.
+        case live
+        /// Everything not yet cleaned, after Stop or from the button.
+        case flush
+        /// Only lines whose speaker was removed, which the user is waiting on.
+        case guessesOnly
     }
 
     /// The other speaker's transcriber lags, so a younger segment can still get a result before it.
@@ -13,86 +17,74 @@ enum TranscriptCleanupPlanner {
     static let pause: Duration = .milliseconds(2_500)
     /// A monologue is cleaned in passes rather than held back until the speaker stops.
     static let longRun = 600
-    /// Keeps one request, prompt and reply together, well inside the on-device window.
-    static let maxChunk = 1_500
-    /// Below either floor a passage has nothing for a model to fix, so its raw text stands.
-    static let minWords = 3
-    static let minCharacters = 15
+    /// A stretch still short this long after its first line goes anyway, so the panel catches up.
+    static let maxWait: Duration = .seconds(30)
 
+    /// Contiguous uncleaned finals in transcript order; guessed lines come first, whatever the mode.
     static func next(
         in transcript: LiveTranscript, now: Duration, lastHeard: [TranscriptSource: Duration],
-        excluding inFlight: Set<UUID>, flush: Bool
-    ) -> Chunk? {
+        excluding inFlight: Set<UUID>, mode: Mode, budget: TranscriptAIBudget
+    ) -> [UUID]? {
         let segments = transcript.segments
-        for run in runs(in: transcript, excluding: inFlight) {
-            let ready =
-                flush
-                ? segments[run]
-                : readyPart(of: run, in: segments, now: now, lastHeard: lastHeard)
-            guard let ready else { continue }
-            let chunk = firstChunk(of: ready)
-            let text = joined(chunk)
-            let words = text.split(whereSeparator: \.isWhitespace).count
-            let ids = chunk.map(\.id)
-            return words < minWords || text.count < minCharacters ? .keep(ids) : .clean(ids)
+        func pending(_ segment: LiveTranscript.Segment) -> Bool {
+            segment.isFinal && !transcript.isCleaned(segment.id) && !transcript.isDismissed(segment.id)
+                && !inFlight.contains(segment.id)
         }
-        return nil
-    }
-
-    /// Maximal stretches of one speaker's eligible finals that nothing else interrupts.
-    private static func runs(
-        in transcript: LiveTranscript, excluding inFlight: Set<UUID>
-    ) -> [Range<Int>] {
-        let segments = transcript.segments
-        var runs: [Range<Int>] = []
-        var start: Int?
-        for (index, segment) in segments.enumerated() {
-            let eligible =
-                segment.isFinal && !transcript.isCleaned(segment.id) && !inFlight.contains(segment.id)
-            if let open = start, eligible, segments[open].speaker == segment.speaker { continue }
-            if let open = start { runs.append(open..<index) }
-            start = eligible ? index : nil
+        if let guess = segments.firstIndex(where: { transcript.guessedIDs.contains($0.id) && pending($0) }) {
+            var start = guess
+            while start > segments.startIndex, pending(segments[start - 1]) { start -= 1 }
+            return stretch(in: segments, from: start, budget: budget, isPending: pending) { _ in true }
+                .map { $0.map(\.id) }
         }
-        if let open = start { runs.append(open..<segments.endIndex) }
-        return runs
-    }
-
-    /// A chunk always ends on a settled segment, so nothing can later land inside it.
-    private static func readyPart(
-        of run: Range<Int>, in segments: [LiveTranscript.Segment], now: Duration,
-        lastHeard: [TranscriptSource: Duration]
-    ) -> ArraySlice<LiveTranscript.Segment>? {
-        let speaker = segments[run.lowerBound].speaker
-        let settled = segments[run].prefix { now - $0.start >= settle }
-        let turnChanged = segments[run.upperBound...].contains { $0.speaker != speaker }
-        let stillSpeaking = segments.contains { $0.speaker.source == speaker.source && !$0.isFinal }
-        let paused =
-            !stillSpeaking && (lastHeard[speaker.source].map { now - $0 >= pause } ?? true)
-        if settled.count == run.count, turnChanged || paused { return settled }
-        if !settled.isEmpty, joined(settled).count >= longRun { return settled }
-        return nil
-    }
-
-    /// Splits at segment boundaries into near-equal parts, so no tail is left too short to clean.
-    private static func firstChunk(
-        of run: ArraySlice<LiveTranscript.Segment>
-    ) -> ArraySlice<LiveTranscript.Segment> {
-        let total = joined(run).count
-        guard total > maxChunk else { return run }
-        let parts = (total + maxChunk - 1) / maxChunk
-        let target = total / parts
-        var length = -1
-        var end = run.startIndex
-        while end < run.endIndex {
-            let grown = length + 1 + run[end].text.count
-            if end > run.startIndex, grown > maxChunk || length >= target { break }
-            length = grown
-            end += 1
+        guard mode != .guessesOnly, let start = segments.firstIndex(where: pending) else { return nil }
+        guard mode == .live else {
+            return stretch(in: segments, from: start, budget: budget, isPending: pending) { _ in true }
+                .map { $0.map(\.id) }
         }
-        return run[run.startIndex..<end]
+        guard
+            var lines = stretch(
+                in: segments, from: start, budget: budget, isPending: pending,
+                isReady: { now - $0.start >= settle })
+        else { return nil }
+        let length = joined(lines).count
+        if length > budget.characters - longRun { return lines.map(\.id) }
+        let end = start + lines.count
+        let last = lines[lines.count - 1]
+        let source = last.source
+        let turnChanged = segments[end...].contains { $0.speaker != last.speaker }
+        let stillSpeaking = segments.contains { $0.source == source && !$0.isFinal }
+        let paused = !stillSpeaking && (lastHeard[source].map { now - $0 >= pause } ?? true)
+        if !turnChanged, !paused {
+            // The last turn goes on, so it waits unless it is already a long one.
+            let trailing = lines.reversed().prefix { $0.speaker == last.speaker }.count
+            if trailing < lines.count || joined(lines).count < longRun { lines.removeLast(trailing) }
+        }
+        guard let first = lines.first else { return nil }
+        let quiet =
+            !segments.contains { !$0.isFinal }
+            && lastHeard.values.allSatisfy { now - $0 >= pause }
+        guard joined(lines).count >= budget.liveBatch || now - first.start >= maxWait || quiet
+        else { return nil }
+        return lines.map(\.id)
     }
 
-    private static func joined(_ segments: ArraySlice<LiveTranscript.Segment>) -> String {
+    /// From the start while lines are pending and ready, cut at the budget but never empty.
+    private static func stretch(
+        in segments: [LiveTranscript.Segment], from start: Int, budget: TranscriptAIBudget,
+        isPending: (LiveTranscript.Segment) -> Bool, isReady: (LiveTranscript.Segment) -> Bool
+    ) -> [LiveTranscript.Segment]? {
+        var lines: [LiveTranscript.Segment] = []
+        var length = 0
+        for segment in segments[start...] {
+            guard isPending(segment), isReady(segment) else { break }
+            if !lines.isEmpty, length + segment.text.count > budget.characters { break }
+            lines.append(segment)
+            length += segment.text.count + 1
+        }
+        return lines.isEmpty ? nil : lines
+    }
+
+    private static func joined(_ segments: [LiveTranscript.Segment]) -> String {
         segments.map(\.text).joined(separator: " ")
     }
 }

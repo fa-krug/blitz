@@ -370,7 +370,12 @@ in `sectionHeader` — `primaryAction` for You, `textSecondary` for System, and
 `transcriptParticipants` by participant number for each Speaker — beside its timestamp in
 `rowTrailing` `textTertiary`, then the text in `rowTitle` with `chatLine` spacing, settled words in
 `noteText` and volatile ones — and a chunk the model is still reading — in `textSecondary`, that
-block with a `rowTrailing` `progress` `Spinner` after its timestamp. Text is selectable. With
+block with a `rowTrailing` `progress` `Spinner` after its timestamp. Text is selectable. The label
+is a plain button with the link pointer; it opens the speaker editor between label and text: a
+`cardFill` card with a `cardStroke` border and `card` corners, holding the name in a plain
+`rowTitle` field on `controlSurface` at `barControl` corners, a **Said by** row of `BarButton`s in
+`chip` type naming everyone else, and Rename All, This Block Only and a `destructive` Remove, each
+with a `tooltip` below it and `textTertiary` while disabled. With
 nothing transcribed the body is a `noteEmptyGlyph` waveform over the phase's message. See
 [features/live-transcript.md](features/live-transcript.md).
 

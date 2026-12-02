@@ -211,7 +211,9 @@ private struct LiveTranscriptList: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
                     ForEach(coordinator.transcript.blocks(coordinator.rendition)) { block in
-                        TranscriptBlockView(block: block, cleaningIDs: coordinator.cleaningIDs)
+                        TranscriptBlockView(
+                            block: block, cleaningIDs: coordinator.cleaningIDs,
+                            isEditing: coordinator.editingBlockID == block.id)
                     }
                     Color.clear
                         .frame(height: Theme.Spacing.xxs)
@@ -257,13 +259,24 @@ private struct LiveTranscriptList: View {
 private struct TranscriptBlockView: View {
     let block: LiveTranscript.Block
     let cleaningIDs: Set<UUID>
+    let isEditing: Bool
+    @Environment(LiveTranscriptCoordinator.self) private var coordinator
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
             HStack(spacing: Theme.Spacing.sm) {
-                Text(block.label)
-                    .font(Theme.Typography.sectionHeader)
-                    .foregroundStyle(speakerColor)
+                Button {
+                    coordinator.editSpeaker(of: block.id)
+                } label: {
+                    Text(block.label)
+                        .font(Theme.Typography.sectionHeader)
+                        .foregroundStyle(speakerColor)
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .pointerStyle(.link)
+                .disabled(!hasFinalText)
+                .accessibilityHint("Rename, reassign or remove this speaker")
                 Text(block.start.formatted(.time(pattern: .hourMinuteSecond(padHourToLength: 2))))
                     .font(Theme.Typography.rowTrailing)
                     .monospacedDigit()
@@ -275,6 +288,9 @@ private struct TranscriptBlockView: View {
                         .accessibilityLabel("Cleaning up")
                 }
             }
+            if isEditing {
+                SpeakerEditor(block: block)
+            }
             Text(text)
                 .font(Theme.Typography.rowTitle)
                 .lineSpacing(Theme.Spacing.chatLine)
@@ -282,11 +298,16 @@ private struct TranscriptBlockView: View {
         }
     }
 
+    /// Words still being recognised are replaced as they settle, so only settled ones are moved.
+    private var hasFinalText: Bool {
+        block.pieces.contains { $0.kind != .volatile }
+    }
+
     private var speakerColor: Color {
         switch block.speaker {
         case .you: Theme.Colors.primaryAction
         case .system: Theme.Colors.textSecondary
-        case .participant:
+        case .participant, .named:
             Theme.Colors.transcriptParticipants[
                 ((block.participantNumber ?? 1) - 1) % Theme.Colors.transcriptParticipants.count]
         }
@@ -301,6 +322,118 @@ private struct TranscriptBlockView: View {
             run.swiftUI.foregroundColor = settled ? Theme.Colors.noteText : Theme.Colors.textSecondary
             text += run
         }
+    }
+}
+
+/// Renames the block's speaker, everywhere or for this block, hands it over, or removes them.
+private struct SpeakerEditor: View {
+    let block: LiveTranscript.Block
+    @Environment(LiveTranscriptCoordinator.self) private var coordinator
+    @State private var name: String
+    @FocusState private var nameFocused: Bool
+
+    init(block: LiveTranscript.Block) {
+        self.block = block
+        _name = State(initialValue: block.label)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            TextField("Name", text: $name)
+                .textFieldStyle(.plain)
+                .font(Theme.Typography.rowTitle)
+                .foregroundStyle(Theme.Colors.textPrimary)
+                .padding(.horizontal, Theme.Spacing.md)
+                .padding(.vertical, Theme.Spacing.sm)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.Radius.barControl, style: .continuous)
+                        .fill(Theme.Colors.controlSurface)
+                )
+                .focused($nameFocused)
+                .onSubmit(renameEverywhere)
+            if !others.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: Theme.Spacing.xxs) {
+                        Text("Said by")
+                            .font(Theme.Typography.rowTrailing)
+                            .foregroundStyle(Theme.Colors.textTertiary)
+                            .padding(.trailing, Theme.Spacing.xs)
+                        ForEach(others, id: \.label) { choice in
+                            pill(choice.label, tooltip: "Give this block to \(choice.label)") {
+                                coordinator.moveBlock(block.id, to: choice.speaker)
+                            }
+                        }
+                    }
+                }
+                .scrollIndicators(.never)
+            }
+            HStack(spacing: Theme.Spacing.xxs) {
+                pill(
+                    "Rename All", tooltip: "Rename this speaker everywhere  ↩",
+                    isEnabled: !trimmed.isEmpty || isDefaultable, action: renameEverywhere)
+                pill(
+                    "This Block Only", tooltip: "Give only this block to that name",
+                    isEnabled: !trimmed.isEmpty
+                ) {
+                    coordinator.renameBlock(block.id, to: name)
+                }
+                Spacer(minLength: Theme.Spacing.sm)
+                pill(
+                    "Remove", tooltip: removeTooltip, tint: Theme.Colors.destructive,
+                    isEnabled: !others.isEmpty
+                ) {
+                    coordinator.removeSpeaker(block.speaker)
+                }
+            }
+        }
+        .padding(Theme.Spacing.sm)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                .fill(Theme.Colors.cardFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                .strokeBorder(Theme.Colors.cardStroke)
+        )
+        .textSelection(.disabled)
+        .onAppear { nameFocused = true }
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// An empty name restores a speaker's own label; someone named only for a block keeps theirs.
+    private var isDefaultable: Bool {
+        if case .named = block.speaker { false } else { true }
+    }
+
+    private var others: [(speaker: TranscriptSpeaker, label: String)] {
+        coordinator.speakerChoices.filter { $0.speaker != block.speaker }
+    }
+
+    private var removeTooltip: String {
+        coordinator.offersCleanUp
+            ? "Remove this speaker; AI gives each line to whoever fits"
+            : "Remove this speaker; each line goes to the speaker before it"
+    }
+
+    private func renameEverywhere() {
+        guard !trimmed.isEmpty || isDefaultable else { return }
+        coordinator.renameSpeaker(block.speaker, to: name)
+    }
+
+    private func pill(
+        _ title: String, tooltip: String, tint: Color = Theme.Colors.textPrimary,
+        isEnabled: Bool = true, action: @escaping () -> Void
+    ) -> some View {
+        BarButton(action: action) {
+            Text(title)
+                .font(Theme.Typography.chip)
+                .foregroundStyle(isEnabled ? tint : Theme.Colors.textTertiary)
+                .lineLimit(1)
+        }
+        .disabled(!isEnabled)
+        .focusable(false)
+        .tooltip(tooltip, alignment: .leading, edge: .bottom)
     }
 }
 

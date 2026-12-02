@@ -73,6 +73,14 @@ struct VoiceStats: Sendable, Equatable {
 struct VoiceWindow: Sendable {
     let index: Int
     let voice: VoiceStats?
+    /// A reply like "Ja": enough to place among known voices, too little to learn from.
+    let isBrief: Bool
+
+    init(index: Int, voice: VoiceStats?, isBrief: Bool = false) {
+        self.index = index
+        self.voice = voice
+        self.isBrief = isBrief
+    }
 
     static let frames = 150
     static let step = 50
@@ -86,6 +94,8 @@ struct VoiceWindow: Sendable {
 struct VoiceWindowBuilder {
     /// Half a second of speech is the least that says anything about a voice.
     static let minimumSpeechFrames = 50
+    /// A short reply still names who said it, as long as the voice is one already heard.
+    static let briefSpeechFrames = 20
     /// Frames this far below the window's loudest are pauses or breath, not the voice.
     static let speechRange: Float = 20
     static let silence: Float = -65
@@ -124,8 +134,11 @@ struct VoiceWindowBuilder {
         let noise = recentFloors.min() ?? Self.silence
         let floor = max(Self.silence, loudest - Self.speechRange, noise + Self.aboveNoise)
         let speech = frames.filter { $0.level >= floor }
-        guard speech.count >= Self.minimumSpeechFrames else {
+        guard speech.count >= Self.briefSpeechFrames else {
             return VoiceWindow(index: nextIndex, voice: nil)
+        }
+        guard speech.count >= Self.minimumSpeechFrames else {
+            return VoiceWindow(index: nextIndex, voice: VoiceStats(Array(speech)), isBrief: true)
         }
         return VoiceWindow(index: nextIndex, voice: VoiceStats(Array(speech)))
     }
@@ -169,6 +182,10 @@ struct SpeakerClusterer {
     mutating func add(_ window: VoiceWindow) -> [Event] {
         guard let voice = window.voice else {
             return settleCandidates() + [.assigned(window: window.index, speaker: nil)]
+        }
+        if window.isBrief {
+            let speaker = nearest(to: voice)?.0
+            return settleCandidates() + [.assigned(window: window.index, speaker: speaker)]
         }
         if let (nearest, distance) = nearest(to: voice), distance < Self.newVoice {
             var events = settleCandidates()

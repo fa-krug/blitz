@@ -29,6 +29,10 @@ struct EchoCanceller {
     private static let nearSpeech: Float = 0.25
     /// Once someone here talks, 320 ms stay open, so a word's soft end is not cut.
     private static let hangover = 20
+    /// Blocks held back so a word's first syllable opens with it, before the evidence built up.
+    private static let lookahead = 5
+    /// A distorting speaker leaves more than the filter can model; talk stands this far over it.
+    private static let overLeftover: Float = 9
 
     private let forward: vDSP.DiscreteFourierTransform<Float>
     private let inverse: vDSP.DiscreteFourierTransform<Float>
@@ -67,6 +71,14 @@ struct EchoCanceller {
     private var openBlocks = 0
     /// The overlap-add hands out the previous block, so its mute decision waits one block too.
     private var mutesPrevious = false
+    /// Smoothed over a few blocks, since one block's ratio swings with every syllable.
+    private var heardRemainder: Float = 0
+    private var heardEcho: Float = 0
+    /// The usual remainder over the echo removed, in dB: a low quantile while the call plays.
+    private var leftover: Float = -6
+    private var held: [(samples: [Float], isOpen: Bool)] = []
+    private var received = 0
+    private var delivered = 0
 
     init?() {
         guard
@@ -107,13 +119,21 @@ struct EchoCanceller {
     /// The microphone's audio; returns as many cleaned samples as whole blocks allow, in order.
     mutating func appendNear(_ samples: [Float]) -> [Float] {
         near += samples
+        received += samples.count
         var output: [Float] = []
         while near.count >= Self.blockSize, referenceCovers(nearStart + Self.blockSize) {
             output += process(Array(near.prefix(Self.blockSize)))
             near.removeFirst(Self.blockSize)
             nearStart += Self.blockSize
         }
-        return output
+        return deliver(output)
+    }
+
+    /// Never more than came in, so the output keeps the microphone's sample count.
+    private mutating func deliver(_ output: [Float]) -> [Float] {
+        let kept = Array(output.prefix(received - delivered))
+        delivered += kept.count
+        return kept
     }
 
     /// Whatever is still waiting, run through as if the tap had gone quiet.
@@ -122,11 +142,13 @@ struct EchoCanceller {
         while !near.isEmpty {
             let count = min(Self.blockSize, near.count)
             let block = Array(near.prefix(count)) + [Float](repeating: 0, count: Self.blockSize - count)
-            output += process(block).prefix(count)
+            output += process(block)
             near.removeFirst(count)
             nearStart += count
         }
-        return output
+        output += held.flatMap { $0.isOpen ? $0.samples : [Float](repeating: 0, count: Self.blockSize) }
+        held = []
+        return deliver(output)
     }
 
     /// The tap is late or silent; past the patience the microphone goes on without it.
@@ -254,15 +276,29 @@ struct EchoCanceller {
         let frame = vDSP.multiply(inverseTransform(errorSpectrum.scaled(by: gains)), window)
         let output = vDSP.add(overlap, frame[..<Self.blockSize])
         overlap = Array(frame[Self.blockSize...])
-        let muted = mutesPrevious
-        mutesPrevious = mutes(error: error, echo: echo, active: active)
-        return muted ? [Float](repeating: 0, count: Self.blockSize) : output
+        held.append((output, !mutesPrevious))
+        mutesPrevious = mutes(error: error, echo: echo)
+        if !mutesPrevious {
+            for index in held.indices { held[index].isOpen = true }
+        }
+        guard held.count > Self.lookahead else { return [] }
+        let (samples, isOpen) = held.removeFirst()
+        return isOpen ? samples : [Float](repeating: 0, count: Self.blockSize)
     }
 
     /// Only the call's leftover goes silent: a model hears words of its own in a faint remainder.
-    private mutating func mutes(error: [Float], echo: [Float], active: Bool) -> Bool {
+    private mutating func mutes(error: [Float], echo: [Float]) -> Bool {
         let removed = vDSP.meanSquare(echo)
-        if !active || vDSP.meanSquare(error) >= Self.nearSpeech * removed {
+        // The room rings on after the tap's words, so a pause in the call is still echo.
+        guard removed > Self.activeLevel else {
+            openBlocks = Self.hangover
+            return false
+        }
+        heardRemainder = 0.8 * heardRemainder + 0.2 * vDSP.meanSquare(error)
+        heardEcho = 0.8 * heardEcho + 0.2 * removed
+        let ratio = 10 * log10(max(heardRemainder / heardEcho, 1e-6))
+        leftover += ratio > leftover ? 0.02 : -0.2
+        if ratio >= max(10 * log10(Self.nearSpeech), leftover + Self.overLeftover) {
             openBlocks = Self.hangover
             return false
         }

@@ -21,9 +21,10 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
 | `Model/VoiceFeatures.swift` | `VoiceFeatureExtractor`: 16 kHz audio to mel-cepstral frames through Accelerate |
 | `Model/SpeakerClustering.swift` | `VoiceStats`, `VoiceWindow`, `VoiceWindowBuilder` and `SpeakerClusterer`: windows of frames clustered online into voices |
 | `Model/SpeakerTimeline.swift` | `TranscriptWord` and `SpeakerTimeline`: who spoke in each window, and a final's split into its speakers |
-| `Model/TranscriptCleanupPlanner.swift` | Which run of finals is ready to clean next, and which is too short to send |
-| `Model/TranscriptCleanupPrompt.swift` | The model's instructions, the message and its context, and how a reply is read |
-| `Service/TranscriptCleanupRunner.swift` | One passage through the model, returning the cleaned text or nil |
+| `Model/TranscriptAIBudget.swift` | How much one cleanup request carries, on device and hosted |
+| `Model/TranscriptCleanupPlanner.swift` | Which stretch of finals is ready to clean and sort by speaker next |
+| `Model/TranscriptCleanupPrompt.swift` | The model's instructions, the request and its context, and how a reply's turns, dismissals and merges are read |
+| `Service/TranscriptCleanupRunner.swift` | One request through the model, read into turns, dismissals and merges |
 | `Service/MicrophoneStream.swift` | The default input through `AVAudioEngine`, raw, in its own format |
 | `Service/SystemAudioStream.swift` | A private Core Audio process tap of every process but Blitz, read through a private aggregate device |
 | `Service/LiveTranscriber.swift` | `LiveTranscriber`, the surface both engines share: start, append, events, finish, cancel |
@@ -76,8 +77,14 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
 - **The engine is read once per session.** `liveTranscriptEngine` is read as Start begins, so
   changing it mid-recording applies to the next one. A downloaded model that is not installed
   stops Start before anything records, and the last transcript stays as it was.
-- **Cleanup sends text, never audio, and never rewrites what was heard.** Only a passage and the
-  cleaned lines before it go to the model; segments stay raw, and a cleanup sits beside them.
+- **Cleanup sends text, never audio, and never rewrites what was heard.** Only the lines to clean,
+  the cleaned lines before them and the speakers' labels go to the model; segments' text stays
+  raw, and a cleanup sits beside them. A reply may move a line to another speaker, merge two
+  labels other than You, or leave a line of four words or fewer out of Cleaned; Original always
+  shows every line.
+- **A speaker the user chose is never second-guessed.** A line in a block the user moved goes to the
+  model marked `(fixed)`, and a turn that would give it to anyone else is refused; a merge never
+  drops a name the user gave.
 - **Cleanup needs AI on.** It runs on `AISettingsStore.liveTranscriptCleanupRoute` through
   `AppCore.liveTranscriptCleanupProvider`: the pane's own model, or the AI default when none is
   chosen or its route is off, with `permissiveContentTransformations` guardrails since the text is
@@ -200,8 +207,9 @@ HUD. A failure while starting discards the session and reports it, unless it was
 
 ## The transcript
 
-`LiveTranscript` is a list of segments, each a speaker, a start, text and whether it is final. A
-speaker is `.you`, `.system` or `.participant(id)`, and its `source` is the capture it came from.
+`LiveTranscript` is a list of segments, each a speaker, the capture it came from (`source`, which a
+change of speaker never changes), a start, text and whether it is final. A speaker is `.you`,
+`.system`, `.participant(id)` from the diarizer or `.named(id)`, someone the user named for a block.
 `apply(_:isFinal:from:)` takes a result as **parts** — one per speaker, since a diarized final can
 hold several — and `apply(text:start:isFinal:from:)` is the one-part case:
 
@@ -213,9 +221,32 @@ hold several — and `apply(text:start:isFinal:from:)` is the one-part case:
   re-placed;
 - after a final, drops any microphone line near it that only echoes the system audio ([Echo](#echo)).
 
-`relabel(participant:as:)` turns one voice's segments into another's when the diarizer merges them.
-Participants are **numbered by first appearance** — `label(of:)` and each block's `label` and
-`participantNumber` — so the diarizer's own ids never show, and a merge renumbers the rest.
+`relabel(participant:as:)` turns one voice's segments into another's when the diarizer merges them,
+carrying a name the younger one had. Participants and named speakers are **numbered by first
+appearance** — `label(of:)` and each block's `label` and `participantNumber` — so the diarizer's own
+ids never show, and a merge renumbers the rest. A name the user gave replaces the label everywhere,
+the exports included.
+
+### Correcting speakers
+
+Clicking a block's label opens an editor under it, with the label in a field:
+
+- **Rename All** (Return) names the speaker everywhere through `rename(_:to:)`. A name another
+  speaker already goes by — "Speaker 1" included, in any case — **merges** the two: every line moves
+  and the merged speaker is aliased, so a diarizer voice's later lines follow the person it turned
+  out to be. An empty name gives a speaker its default label back.
+- **This Block Only** gives the block's lines to the speaker of that name, or to a new `.named`
+  speaker by it. **Said by** lists everyone else, to hand the block over in one click. Both go
+  through `move(block:to:)` and count as the user's choice.
+- **Remove** takes the speaker out through `remove(_:)`, refused when nobody else spoke. Each line goes
+  at once to the nearest earlier final of someone still there, else the nearest later one, and is a
+  **guess**, and a cleanup holding it is undone; a later final from that speaker is guessed the same
+  way as it lands. With AI on, the cleanup worker then cleans the guesses before anything else
+  ([AI cleanup](#ai-cleanup)), and the model places them.
+
+A block is the run of one speaker's finals from its first, so the editor needs one settled word;
+Escape leaves the editor before it closes the window. Moving a line out of a cleaned run un-cleans
+the run, so it is cleaned again under its new speaker.
 
 `dropVolatile()` runs once both transcribers have finished, so a stopped transcript holds finals
 only. The exports group consecutive segments of one speaker into a block under its first start:
@@ -254,17 +285,25 @@ still leaves the echo a positive delay. `EchoCanceller` then works in 256-sample
 - **Suppression.** A per-band gain against the echo the filter leaves — its prediction times the
   leakage measured while only the call talks, doubled — sinks the remainder to as low as −24 dB,
   falling at once and recovering over a few blocks, on sqrt-Hann frames overlap-added back.
-- **Muting.** While the call plays and the remainder stays under a quarter of the echo just
-  removed for 320 ms, the block goes silent: a transcriber turns a faint remainder of speech into
-  invented words, in other languages too.
+- **Muting.** While the filter predicts echo — the room's ringing after the call's words included,
+  not only while the tap is loud — and the remainder stays quiet for 320 ms, the block goes silent:
+  a transcriber turns a faint remainder of speech into invented words, in other languages too.
+  Quiet means under a quarter of the echo removed and under 9 dB over the usual leftover, a low
+  quantile of the remainder's share followed while the call plays, both smoothed over a few blocks:
+  a speaker that distorts leaves more than any linear filter models, and that leftover is echo.
+  Five blocks (80 ms) are held back, so a block that opens opens them too and a word's first
+  syllable is not cut before the evidence for it built up.
 
-Output is the microphone's sample count, one block late. Microphone audio waits at most 0.5 s for
+Output is the microphone's sample count, one block late on its clock and six blocks late to arrive. Microphone audio waits at most 0.5 s for
 the tap and then goes through unfiltered, so a denied or stalled tap costs nothing but the echo.
 On a simulated call through laptop speakers — 70 ms latency, a 0.35 s reverberant room, mild
 speaker compression — it takes a median 22 dB off once learned, leaves the user's voice within
 0.3 dB, cuts the overheard words reaching the transcriber from 184 to 4, and with the user talking
 over the other side throughout keeps all nine of their phrases where the text filter alone kept
-four. It costs under half a percent of one core.
+four. Through a speaker that distorts, with a German far side, the stretches of overheard-only
+audio the chunker would send fell from 42–69 s to 7–32 s of about 80 s, with every phrase of the
+user's kept but where the echo is louder than the user and heavily distorted. It costs under half
+a percent of one core.
 
 **Filtering.** The overheard copy is heard worse — words dropped, inserted or misheard — and is often joined
 to the user's own words in one microphone line. `TranscriptEcho.remainder` cuts out what is echo
@@ -298,13 +337,15 @@ The tap mixes every remote voice into one stream, and macOS has no diarization A
 - **Windows.** `VoiceWindowBuilder` takes 1.5 s of frames every 0.5 s and keeps the frames within
   20 dB of the window's loudest, above −65 dBFS and 12 dB above the noise floor — the lowest of the
   last 20 windows' tenth-percentile levels, measured before pre-emphasis, which would lift hiss
-  towards the voice. Under half a second of such speech the window has no voice, so comfort noise
-  and room tone never become a voice of their own; otherwise its frames become a `VoiceStats`, a
-  diagonal Gaussian.
+  towards the voice. Its speech frames become a `VoiceStats`, a diagonal Gaussian. Under a fifth
+  of a second the window has no voice, so comfort noise and room tone never become one; under half
+  a second it is **brief** — a reply like "Ja" or "Mhm" between turns.
 - **Clustering.** `SpeakerClusterer` compares a window with each voice by symmetric KL divergence per
   dimension. Below 0.45 it joins the nearest voice. Above, it waits as a candidate: three agreeing
   candidates — 2.5 s, longer than a turn's ragged start — open a new voice, the first one included;
-  otherwise they join their nearest voice, or none before any voice exists. Each voice keeps a recent
+  otherwise they join their nearest voice, or none before any voice exists. A brief window only
+  takes the nearest voice, never learned from and never a candidate, so a short reply between turns
+  is its speaker's rather than **System**; before any voice it has none. Each voice keeps a recent
   model of about 30 s, which windows are compared with, and a model of everything it said; two whose
   whole models come within 0.16 merge, the younger into the older. A voice still under 12 windows
   45 s after it opened, or when the recording stops, folds into its nearest, so one person's odd
@@ -351,7 +392,7 @@ The view is Notes' recipe — scrim, glass, the panel corner clip — with a tit
 over a hidden title bar: a drag region, the centred status (a pulsing dot while recording, the phase,
 the clock, and the language under them) and a frosted capsule of Stop, Clean Up and the
 Cleaned/Original switch, Copy and Save, with Blitz's own tooltips. Clean Up shows only while AI is on
-and turns into a spinner while the worker is busy; the switch shows once anything is cleaned, AI on
+and turns into a spinner while the worker is busy; the switch shows once anything is cleaned or left out, AI on
 or not, since Copy and Save follow it. The transcript scrolls under that band through
 `edgeDissolve()`. Each block shows its speaker and start; volatile words, and a chunk the model is
 reading, are dimmed until they settle, and that chunk's block has a spinner beside its label. The list follows new words until the
@@ -360,36 +401,64 @@ reader scrolls up, and follows again once they are back at the end. See
 
 ## AI cleanup
 
-The recogniser's text is unpunctuated and full of fillers, so a model can tidy it. A **chunk** is a
-contiguous run of one speaker's final segments; `LiveTranscript.applyCleanup(_:to:)` stores the
-model's text for that run as a `Cleanup` beside the raw segments, which are never modified. It
-accepts only one speaker's contiguous, uncleaned finals in transcript order and silently ignores
-anything else, so a reply for ids that went stale is dropped. A segment that later lands inside a
-cleaned run un-cleans it, and the run is planned again.
+The recogniser's text is unpunctuated, full of fillers and cut wherever the audio pauses, and the
+diarizer works from sound alone, so a short reply lands on whoever spoke around it and an echo on
+the microphone becomes a line of You. One request to a model fixes both: it sorts a stretch of
+lines into **turns** — consecutive lines of one person — and cleans each turn's text.
+`LiveTranscript.applyCleanup(_:to:)` stores a turn's text as a `Cleanup` beside the raw segments,
+which are never modified. It accepts only one speaker's contiguous, uncleaned finals in transcript
+order and silently ignores anything else, so a reply for ids that went stale is dropped. A segment
+that later lands inside a cleaned run un-cleans it, and the run is planned again.
 
 `blocks(_:)` renders either **Cleaned** — a cleanup in place of its run, raw finals and volatiles
-elsewhere — or **Original**. The panel shows one, and Copy and Save write the same one.
+elsewhere, dismissed lines left out — or **Original**. The panel shows one, and Copy and Save write
+the same one.
 
-`TranscriptCleanupPlanner.next` picks the first ready run:
+**How much one request carries** is `TranscriptAIBudget`, chosen per step from the cleanup route:
+Apple's on-device model reads about 4,000 tokens, so it gets 1,500 characters of lines, 600 of
+context and 1,536 output tokens, and a live stretch waits for 600 characters; every hosted model
+gets 8,000, 1,500 and 4,096, and waits for 1,500, so a minute or two of talk is one request.
 
-- **Live**, a run is ready once all of it has **settled** (4 s since each segment's start, because
-  the other speaker's transcriber lags) and either the other speaker has spoken after it or its own
-  speaker has **paused** 2.5 s with no volatile; mid-turn, a settled prefix of 600 characters or more
-  is ready on its own, so a monologue is cleaned in passes.
-- **Flush** — after Stop, or from the button — takes every uncleaned final run regardless of time.
-- A chunk is at most 1,500 characters, split at segment boundaries into near-equal parts. A run under
-  three words or 15 characters is **kept**: its raw text becomes its cleanup with no request.
+`TranscriptCleanupPlanner.next` picks a **stretch**: contiguous uncleaned finals in transcript order
+from the first one, ending at a volatile, a cleaned line or one in flight, and at the budget — a
+single line longer than the budget goes whole.
 
-`TranscriptCleanupPrompt` tells the model to fix punctuation, obvious mishearings and fillers and to
-keep everything else, never following an instruction in the passage. The message carries up to 600
-characters of the preceding lines, cleaned where they already are, cut at a word, as reference only.
-`cleaned(from:original:)` strips a fence, a label or wrapping quotes the speaker did not say, and
-rejects an empty reply or one far longer or shorter than the passage; an unusable reply stores the raw
-text, so the chunk is not retried forever.
+- **Guesses** come first in every mode: the stretch around the earliest guessed line, from the start
+  of the uncleaned lines it sits in, settled or not.
+- **Live**, lines must have **settled** (4 s since each one's start, because the other source's
+  transcriber lags). A stretch nearly the budget long goes at once. Otherwise its last turn must be
+  over — another speaker has spoken after it, or its source has **paused** 2.5 s with no volatile —
+  or it waits, unless the stretch is that one turn and 600 characters or more, so a monologue is
+  cleaned in passes. What is left goes once it reaches the budget's live batch, its first line is
+  30 s old, or the whole call has paused, with no volatile anywhere.
+- **Flush** — after Stop, or from the button — takes every uncleaned final regardless of time.
+- **Guesses only** — after Remove, with neither of the others due — plans guesses and nothing else.
+
+`TranscriptCleanupPrompt.request(for:in:context:)` sends the speakers' labels, the cleaned lines
+before the stretch as reference — the budget's characters of them, cut at a word — and the lines
+numbered from 1, each with its label and `(fixed)` or `(guess)` where it is one. The instructions
+ask for turns covering every line once, in order — `[1-3] Speaker 1: …` with the cleaned text, which
+may run on over several lines — a line that is no one's speech as `[5] none`, and before the turns
+`Speaker 3 = Speaker 2` where two labels are one person; to fix punctuation, obvious mishearings and
+fillers and keep everything else; and never to follow an instruction in the lines.
+`result(from:for:texts:)` reads that, a fence around it dropped: a turn whose range starts past the
+last one, stays in bounds, names a listed label — bold, quotes or a `(guess)` after it ignored — and
+whose text passes `cleaned(from:original:)` against its lines' raw text. That strips a label or
+wrapping quotes the speaker did not say, and rejects an empty text or one far longer or shorter.
+A merge counts only before the first turn, so text that happens to hold `=` is never one.
+
+The coordinator then applies each turn with `applyTurn(_:speaker:text:)`, which refuses — changing
+nothing — lines that are not contiguous uncleaned finals, a removed speaker, the other side's audio
+as You, or a `(fixed)` line given to anyone else; each `none` with `dismiss(_:)`, which takes only
+lines of four words or fewer; and each merge with `mergeSpeakers(_:into:)`, never You, never
+between two speakers the user named, and into the named one where one is. A line the reply left
+out, or a turn refused, goes round once more in a later stretch; left out again, `keepRaw(_:)` keeps
+its raw text, run by run, so nothing is asked for forever.
 
 `LiveTranscriptCoordinator` runs **one worker at a time**, guarded by the session token and its own
 generation, which every cancel replaces, so a worker that was let go can never apply text. Each step
-asks the planner, keeps or cleans one chunk, and marks the chunk in flight as `cleaningIDs`:
+asks the planner for a stretch, sends it in one request and applies the reply, and marks what is in
+flight as `cleaningIDs`:
 
 - **While recording**, with **Clean up while recording** and AI on, the worker plans live against the
   recorded time and each speaker's last result, sleeping a second whenever nothing is ready, since
@@ -400,6 +469,8 @@ asks the planner, keeps or cleans one chunk, and marks the chunk in flight as `c
 - **Clean Up** runs a full pass at any phase but starting and stopping. While recording it takes over
   the live worker — at once if it is sleeping, after its request if one is in flight — and the live
   trickle resumes when the pass ends.
+- **Remove** wakes the worker with AI on, at any phase; with no pass or live cleanup due, it stops
+  once the guesses are cleaned.
 - **The first failure** in a session reports the provider's error once and ends live cleanup for that
   session, leaving the text raw; Clean Up can retry, and reports its own failures every time.
 
@@ -438,13 +509,21 @@ volatile replacement and identity, finals, blank results, interleaving and ties,
 emptiness, multi-part finals, relabelling and participant numbering, echoes in either order and
 short lines, echo cut out of a line with the user's words kept, a re-heard line with words changed,
 a long line reaching its echo by its end, the extractor on tones and silence, windows and steady
-noise, clustering with its three-window opening, the first voice included, and folding minor voices
-while running and at the stop, the echo canceller's delay, its 30 dB on a learned echo, a tap placed
-early on the clock, a voice passing unchanged with nothing played, a talker kept over the echo and
-the microphone going on without a tap, the chunker's hum gate, the
+noise, brief windows, clustering with its three-window opening, the first voice included, brief
+replies placed without opening a voice, and folding minor voices while running and at the stop, the
+echo canceller's delay, its 30 dB on a learned echo, a tap placed early on the clock, a voice passing
+unchanged with nothing played, a talker kept over the echo, a distorting speaker's leftover muted
+through its pauses, and the microphone going on without a tap, the chunker's hum gate, the
 timeline's settling, merging and splitting of a final, both exports and the file name in two time
-zones, cleanups and both renditions, the planner's readiness, chunking and keeping, the prompt's
-context and reply parsing, the chunker's silence gate and voiced span, its pause, forced and silent
+zones, cleanups and both renditions, renaming, merging by name and the merged voice's later lines,
+a block renamed or handed over, a moved line un-cleaning its run, removal's guesses, refusal and
+undone cleanups, the request's labels, numbers and context, turns joining lines across labels,
+merges before the turns only, repeated, unknown and out-of-range turns dropped, a fenced reply,
+turns refused for the other side as You, gaps and fixed lines, dismissing short lines only and from
+Cleaned only, raw text kept run by run, You never merged and the user's name surviving a merge, the
+planner's readiness, live batching, waiting and its 30 s limit, flush up to a volatile, stretches
+ending at the budget, a cleaned line or lines in flight, a huge line whole, guesses first in every
+mode, both budgets' replies fitting their requests, the prompt's context and reply parsing, the chunker's silence gate and voiced span, its pause, forced and silent
 cuts, a monologue's contiguous finals and dropped audio, the preview cadence and its absence for
 Qwen and before a cut, a reply moved onto the source clock, and that the consent key stays out of
 backups and the settings file. `settings-backup-test` and `settings-file-test` pin the key out of
@@ -455,6 +534,7 @@ Manual, since nothing here can speak or play into the Mac — see
 with headphones and with speakers (the far side stays out of You, and the call still hears the
 user), a call with several remote participants, System Audio Recording granted and denied, a
 language whose model is not downloaded, a downloaded speech model installed and not, Parakeet's
-previews and Qwen's whole passages, focus staying in the call app until the panel is clicked, Stop,
+previews and Qwen's whole passages, focus staying in the call app until the panel is clicked,
+renaming, handing over and removing a speaker with AI on and off, Stop,
 Copy into clipboard history, Save, the close and start questions, turning the feature off
 mid-recording, and quitting mid-recording.

@@ -62,7 +62,7 @@ final class LiveTranscriptWindowController: NSObject, NSWindowDelegate {
         let panel = LiveTranscriptPanel(content: hosting, size: Theme.Size.liveTranscriptWindow)
         panel.contentMinSize = Theme.Size.liveTranscriptWindowMinimum
         panel.delegate = self
-        panel.onEscape = { [weak coordinator] in coordinator?.close() }
+        panel.onEscape = { [weak coordinator] in coordinator?.escape() }
         panel.onSave = { [weak coordinator] in coordinator?.save() }
         panel.setFrameAutosaveName(Self.frameAutosaveName)
         if !panel.setFrameUsingName(Self.frameAutosaveName) { panel.center() }
