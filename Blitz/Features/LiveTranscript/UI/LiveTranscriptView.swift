@@ -126,6 +126,10 @@ private struct LiveTranscriptActions: View {
                 .disabled(!coordinator.canExport)
             action("square.and.arrow.down", "Save as Markdown  ⌘S", coordinator.save)
                 .disabled(!coordinator.canExport)
+            if coordinator.offersCleanUp {
+                action("sparkles", "Ask AI about the Transcript", coordinator.askAI)
+                    .disabled(!coordinator.canExport)
+            }
             if coordinator.keepsRecording {
                 action("waveform", "Save Recording", coordinator.saveRecording)
                     .disabled(coordinator.recording == nil)

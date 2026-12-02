@@ -595,6 +595,9 @@ enum SettingsSearchCatalog {
             .liveTranscriptAICleanup, "Clean up while recording",
             keywords: ["ai", "automatic", "live", "tidy", "passage"]),
         .init(
+            .liveTranscriptAICleanup, "Vocabulary",
+            keywords: ["names", "terms", "spelling", "words", "jargon", "dictionary"]),
+        .init(
             group: .liveTranscriptCommands, "Live Transcript commands",
             keywords: ["shortcut", "launcher", "start", "stop"])
     ]

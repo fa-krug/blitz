@@ -473,7 +473,8 @@ final class LiveTranscriptCoordinator {
         let budget = aiBudget
         guard
             let request = TranscriptCleanupPrompt.request(
-                for: ids, in: transcript, context: budget.context)
+                for: ids, in: transcript, context: budget.context,
+                vocabulary: TranscriptCleanupPrompt.vocabulary(from: settings.liveTranscriptVocabulary))
         else { return false }
         let texts = Dictionary(
             transcript.segments.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
@@ -599,6 +600,15 @@ final class LiveTranscriptCoordinator {
         }
         keptText = text
         core.showMessage("Transcript saved")
+    }
+
+    /// A new chat with the shown rendition attached as its Markdown file; it keeps nothing.
+    func askAI() {
+        guard canExport, settings.aiEnabled, let startedAt else { return }
+        let markdown = transcript.markdown(
+            startedAt: startedAt, duration: elapsed(at: Date()) ?? .zero, rendition: rendition)
+        core.aiChatCoordinator.startChat(
+            attachingText: markdown, named: LiveTranscript.fileName(startedAt: startedAt))
     }
 
     /// Offered once the recording stopped, since the file is complete only then.

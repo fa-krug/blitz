@@ -108,6 +108,26 @@ private struct LiveTranscriptCleanupSection: View {
                     SettingsRowTitle(.liveTranscriptAICleanup, "Reasoning effort")
                 }
             )
+            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
+                    SettingsRowTitle(.liveTranscriptAICleanup, "Vocabulary")
+                    Text(
+                        "Names and terms the cleanup should spell as written, separated by "
+                            + "commas or lines."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                TextField(
+                    "Vocabulary", text: $settings.liveTranscriptVocabulary,
+                    prompt: Text("Kubernetes, Figma, Siobhan"), axis: .vertical
+                )
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .lineLimit(6, reservesSpace: true)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .settingsEditorTextArea(height: Theme.Size.editorTextHeight)
+            }
         } header: {
             SettingsSectionHeader(.liveTranscriptAICleanup)
         } footer: {

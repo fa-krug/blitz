@@ -60,18 +60,33 @@ struct SpeakerTimeline: Sendable {
         return best?.speaker
     }
 
+    /// A reply too brief to carry a voice is still someone on the call: whoever spoke nearest it.
+    private func nearestSpeaker(to time: Duration) -> Int? {
+        speakers.min { first, second in
+            let a = VoiceWindow(index: first.key, voice: nil).center - time
+            let b = VoiceWindow(index: second.key, voice: nil).center - time
+            let (left, right) = (a < .zero ? .zero - a : a, b < .zero ? .zero - b : b)
+            return left == right ? first.key < second.key : left < right
+        }?.value
+    }
+
     /// Nil-voiced words lean on their neighbours; with no voice anywhere the result is `.system`.
     func parts(
         of words: [TranscriptWord], text: String, start: Duration, end: Duration, offset: Duration
     ) -> [LiveTranscript.Part] {
         guard !words.isEmpty else {
-            let speaker = self.speaker(at: (start + end) / 2).map(TranscriptSpeaker.participant)
+            let middle = (start + end) / 2
+            let speaker = (self.speaker(at: middle) ?? nearestSpeaker(to: middle))
+                .map(TranscriptSpeaker.participant)
             return [
                 LiveTranscript.Part(
                     speaker: speaker ?? .system, start: start + offset, text: text, end: end + offset)
             ]
         }
         var turns = Self.turns(words.map { (word: $0, speaker: speaker(at: ($0.start + $0.end) / 2)) })
+        if turns.count == 1, turns[0].speaker == nil {
+            turns[0].speaker = nearestSpeaker(to: (start + end) / 2)
+        }
         Self.absorbShortTurns(&turns)
         return turns.map { turn in
             LiveTranscript.Part(

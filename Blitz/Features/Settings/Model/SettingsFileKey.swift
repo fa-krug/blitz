@@ -66,6 +66,7 @@ enum SettingsFileKey: String, CaseIterable, Sendable {
     case dictationAdaptsCapitalization = "dictation.adaptsCapitalization"
     case liveTranscriptEngine = "liveTranscript.engine"
     case liveTranscriptAutoCleanup = "liveTranscript.autoCleanup"
+    case liveTranscriptVocabulary = "liveTranscript.vocabulary"
     case navigationEnabled = "navigation.enabled"
     case menuSearchShowsAppleMenu = "navigation.menuSearchShowsAppleMenu"
     case menuSearchDisabledApps = "navigation.menuSearchDisabledApps"

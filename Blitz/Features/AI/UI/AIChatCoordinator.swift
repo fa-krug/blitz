@@ -153,6 +153,22 @@ final class AIChatCoordinator {
         if !files.isEmpty { attach(files: files, to: chat) }
     }
 
+    /// A fresh window chat with text another feature hands over staged as a named text file.
+    func startChat(attachingText text: String, named name: String) {
+        guard settings.aiEnabled else { return }
+        guard text.utf8.count <= AIAttachmentBudget.maxHandedTextBytes else {
+            core.showMessage("That text is too long to attach to a chat.", tone: .neutral)
+            return
+        }
+        chats.newWindowChat()
+        showWindow()
+        let staged = ChatAttachmentReader.text(text, name: name)
+        let attachment = ChatAttachment(payload: staged.payload, name: staged.name, preview: nil)
+        if let refusal = chats.window.attach(attachment) {
+            core.showMessage(refusal.message, tone: .neutral)
+        }
+    }
+
     /// A chat with no message yet is unsaved, so it has nothing to pin, copy or delete.
     func isSaved(_ chat: AIChatState) -> Bool {
         core.chatHistory.conversation(id: chat.session.id) != nil
