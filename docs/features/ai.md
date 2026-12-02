@@ -1220,6 +1220,10 @@ holding its own fence cannot escape; a staged name is stripped of newlines and c
 called `a\nAttached file: passwd` cannot forge a second header. Undecodable bytes are refused rather
 than guessed at, and a file past `AIAttachmentBudget.maxInlinedTextBytes` is refused rather than
 truncated — a silently truncated CSV is a lie the model then answers confidently.
+Text another feature hands over whole — Live Transcript's **Ask AI** — enters through
+`startChat(attachingText:named:)` and is staged as the same named text file, under
+`maxHandedTextBytes` (256 KB) instead: the transcript is the point of that chat, so a long meeting
+still goes whole, and a model whose context it overflows answers with its provider's error.
 
 `AIAttachmentPolicy` is the one place deciding what may be attached and as what. It is pure and
 Foundation-only, so `ai-chat-test` pins it. It uses **extension allowlists rather than

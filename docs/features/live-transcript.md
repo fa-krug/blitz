@@ -386,6 +386,11 @@ history like any copy. **Save** (⌘S) runs an `NSSavePanel` for a `.md` file an
 atomically; it works mid-recording, and later words make the transcript unkept again. Either one
 records the plain text as kept, which is what the close and start questions compare against.
 
+**Ask AI** (with AI on) opens a fresh window chat through `AIChatCoordinator.startChat(attachingText:named:)`
+with the shown rendition staged as its Markdown, named like Save's file, so the question is typed
+beside the transcript rather than pasted into it. It works mid-recording, takes what is there now,
+and keeps nothing: an asked-about transcript is still unkept.
+
 ### The recording
 
 With **Keep the recording** on in Settings, read as Start begins, a `SessionRecorder` takes both
@@ -420,7 +425,7 @@ drawn title band the way Notes seats them, with zoom disabled.
 The view is Notes' recipe — scrim, glass, the panel corner clip — with a title band drawn by SwiftUI
 over a hidden title bar: a drag region, the centred status (a pulsing dot while recording, the phase,
 the clock, and the language under them) and a frosted capsule of Stop, Clean Up and the
-Cleaned/Original switch, Copy, Save and Save Recording, with Blitz's own tooltips. Clean Up shows only while AI is on
+Cleaned/Original switch, Copy, Save, Ask AI and Save Recording, with Blitz's own tooltips. Clean Up and Ask AI show only while AI is on
 and turns into a spinner while the worker is busy; the switch shows once anything is cleaned or left out, AI on
 or not, since Copy and Save follow it. The transcript scrolls under that band through
 `edgeDissolve()`. Each block shows its speaker and start; volatile words, and a chunk the model is

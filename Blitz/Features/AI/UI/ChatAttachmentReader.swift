@@ -25,6 +25,16 @@ nonisolated enum ChatAttachmentReader {
                 preview: preview(png)))
     }
 
+    /// Text another feature hands over whole goes out like a named text file would.
+    static func text(_ text: String, name: String) -> Staged {
+        Staged(
+            payload: .document(
+                AIDocument(
+                    data: Data(text.utf8), mimeType: AIAttachmentPolicy.mimeType(forFileName: name),
+                    name: name)),
+            name: name, preview: nil)
+    }
+
     /// Sized before it is read, so a four-gigabyte CSV can never be slurped into memory.
     static func read(_ file: URL) -> Outcome {
         let name = file.lastPathComponent

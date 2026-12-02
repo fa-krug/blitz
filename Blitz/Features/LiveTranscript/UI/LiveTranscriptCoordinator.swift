@@ -602,6 +602,15 @@ final class LiveTranscriptCoordinator {
         core.showMessage("Transcript saved")
     }
 
+    /// A new chat with the shown rendition attached as its Markdown file; it keeps nothing.
+    func askAI() {
+        guard canExport, settings.aiEnabled, let startedAt else { return }
+        let markdown = transcript.markdown(
+            startedAt: startedAt, duration: elapsed(at: Date()) ?? .zero, rendition: rendition)
+        core.aiChatCoordinator.startChat(
+            attachingText: markdown, named: LiveTranscript.fileName(startedAt: startedAt))
+    }
+
     /// Offered once the recording stopped, since the file is complete only then.
     func saveRecording() {
         guard let recording, let startedAt else { return }

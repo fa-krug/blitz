@@ -25,6 +25,8 @@ enum AIAttachmentBudget {
     static let maxBytes = 10 * 1_048_576
     /// Inlined text rides the newest turn, which is never trimmed, so it is capped before staging.
     static let maxInlinedTextBytes = 32 * 1_024
+    /// A meeting transcript is the point of its chat, so an hour or two of talk still goes whole.
+    static let maxHandedTextBytes = 256 * 1_024
 
     /// Counted jointly: two independent ceilings would let six of each through.
     static func admits(images: [AIImage], documents: [AIDocument], addingBytes bytes: Int) -> Bool {
