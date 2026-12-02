@@ -126,6 +126,10 @@ private struct LiveTranscriptActions: View {
                 .disabled(!coordinator.canExport)
             action("square.and.arrow.down", "Save as Markdown  ⌘S", coordinator.save)
                 .disabled(!coordinator.canExport)
+            if coordinator.keepsRecording {
+                action("waveform", "Save Recording", coordinator.saveRecording)
+                    .disabled(coordinator.recording == nil)
+            }
         }
         .padding(Theme.Spacing.xs)
         // Behind the buttons, not around them: glass clips content, tooltips draw outside it.

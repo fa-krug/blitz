@@ -37,17 +37,23 @@ final class LiveTranscriptCoordinator {
     private(set) var isCleaningUp = false
     /// The block whose speaker the user is renaming, moving or removing.
     private(set) var editingBlockID: UUID?
+    /// This session keeps its audio, which Save Recording offers once it stops.
+    private(set) var keepsRecording = false
+    /// The finished recording's temporary file, until the session is let go.
+    private(set) var recording: URL?
 
     /// A new value per session, so a cancelled or superseded run can never write the transcript.
     @ObservationIgnored private var token = UUID()
     /// What was last copied or saved, so closing asks only when something would be lost.
     @ObservationIgnored private var keptText: String?
+    @ObservationIgnored private var recordingSaved = false
     @ObservationIgnored private var you: (any LiveTranscriber)?
     @ObservationIgnored private var system: (any LiveTranscriber)?
     @ObservationIgnored private var microphone: MicrophoneStream?
     @ObservationIgnored private var systemAudio: SystemAudioStream?
     @ObservationIgnored private var diarizer: SpeakerDiarizer?
     @ObservationIgnored private var echoCancelling: EchoCancellingStream?
+    @ObservationIgnored private var recorder: SessionRecorder?
     @ObservationIgnored private var readers: [Task<Void, Never>] = []
     @ObservationIgnored private var enableTask: Task<Void, Never>?
     @ObservationIgnored private var startTask: Task<Void, Never>?
@@ -160,7 +166,7 @@ final class LiveTranscriptCoordinator {
             core.showMessage("Download \(model.title) in Settings › Live Transcript first", tone: .danger)
             return
         }
-        if hasUnkeptText {
+        if hasUnkeptWork {
             window.show()
             guard
                 await core.confirm(
@@ -198,15 +204,22 @@ final class LiveTranscriptCoordinator {
         let diarizer = SpeakerDiarizer()
         // On speakers the microphone hears the call too; the tap says exactly what was played.
         let echoCancelling = EchoCancellingStream { [you] in you.append($0) }
-        let microphone = MicrophoneStream { [echoCancelling] in echoCancelling.appendNear($0) }
-        let systemAudio = SystemAudioStream { [system, diarizer, echoCancelling] in
+        let recorder = settings.liveTranscriptKeepsRecording ? SessionRecorder() : nil
+        let microphone = MicrophoneStream { [echoCancelling, recorder] in
+            echoCancelling.appendNear($0)
+            recorder?.appendNear($0)
+        }
+        let systemAudio = SystemAudioStream { [system, diarizer, echoCancelling, recorder] in
             system.append($0)
             diarizer.append($0)
             echoCancelling.appendFar($0)
+            recorder?.appendFar($0)
         }
         (self.you, self.system, self.microphone, self.systemAudio) = (you, system, microphone, systemAudio)
         self.diarizer = diarizer
         self.echoCancelling = echoCancelling
+        self.recorder = recorder
+        keepsRecording = recorder != nil
         diarizer.onMerge = { [weak self] from, into in
             guard let self, token == current else { return }
             transcript.relabel(participant: from, as: into)
@@ -219,6 +232,7 @@ final class LiveTranscriptCoordinator {
             hideProgress()
             diarizer.start()
             echoCancelling.start()
+            recorder?.start()
             try microphone.start()
             let began = Date()
             try await systemAudio.start()
@@ -331,10 +345,11 @@ final class LiveTranscriptCoordinator {
         phase = .stopping
         let current = token
         let (you, system, microphone, systemAudio) = (you, system, microphone, systemAudio)
-        let (diarizer, readers, echoCancelling) = (diarizer, readers, echoCancelling)
+        let (diarizer, readers, echoCancelling, recorder) = (diarizer, readers, echoCancelling, recorder)
         stopTask = Task { [weak self] in
             microphone?.stop()
             await systemAudio?.stop()
+            let recorded = await recorder?.finish() ?? false
             await echoCancelling?.finish()
             if let you, let system {
                 async let youFinished: Void = you.finish()
@@ -345,6 +360,7 @@ final class LiveTranscriptCoordinator {
             for reader in readers { await reader.value }
             guard let self, token == current else { return }
             transcript.dropVolatile()
+            if recorded { recording = recorder?.url }
             releaseSession()
             stopTask = nil
             phase = .stopped
@@ -585,6 +601,26 @@ final class LiveTranscriptCoordinator {
         core.showMessage("Transcript saved")
     }
 
+    /// Offered once the recording stopped, since the file is complete only then.
+    func saveRecording() {
+        guard let recording, let startedAt else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = LiveTranscript.fileName(startedAt: startedAt, extension: "m4a")
+        panel.allowedContentTypes = [.mpeg4Audio]
+        NSApp.activateOverFrontmost()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            // The panel already asked about replacing it.
+            try? FileManager.default.removeItem(at: url)
+            try FileManager.default.copyItem(at: recording, to: url)
+        } catch {
+            core.showMessage("The recording could not be saved.", tone: .danger)
+            return
+        }
+        recordingSaved = true
+        core.showMessage("Recording saved")
+    }
+
     /// The close button, ⌘W and Escape: a running transcript is finished first, then kept or let go.
     func close() {
         guard closeTask == nil else { return }
@@ -595,7 +631,7 @@ final class LiveTranscriptCoordinator {
             if phase == .starting { discard() }
             finishRecording()
             await stopTask?.value
-            if hasUnkeptText {
+            if hasUnkeptWork {
                 guard
                     await core.confirm(
                         title: "Discard transcript?",
@@ -616,9 +652,11 @@ final class LiveTranscriptCoordinator {
     }
 
     /// Either rendition counts as kept, since both carry every word that was said.
-    private var hasUnkeptText: Bool {
-        !transcript.isEmpty && keptText != transcript.plainText(.original)
+    private var hasUnkeptWork: Bool {
+        let unkeptText =
+            !transcript.isEmpty && keptText != transcript.plainText(.original)
             && keptText != transcript.plainText(.cleaned)
+        return unkeptText || (recording != nil && !recordingSaved)
     }
 
     /// Stops everything at once, unfinished words included, and puts the window away empty.
@@ -634,6 +672,7 @@ final class LiveTranscriptCoordinator {
         system?.cancel()
         diarizer?.cancel()
         echoCancelling?.cancel()
+        recorder?.cancel()
         if let systemAudio { Task { await systemAudio.stop() } }
         releaseSession()
         hideProgress()
@@ -654,6 +693,10 @@ final class LiveTranscriptCoordinator {
         cleanupFailed = false
         lastHeard = [:]
         retriedIDs = []
+        keepsRecording = false
+        recording = nil
+        recordingSaved = false
+        SessionRecorder.removeAll()
     }
 
     private func releaseSession() {
@@ -663,6 +706,7 @@ final class LiveTranscriptCoordinator {
         systemAudio = nil
         diarizer = nil
         echoCancelling = nil
+        recorder = nil
         readers = []
     }
 

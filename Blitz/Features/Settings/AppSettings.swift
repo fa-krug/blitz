@@ -555,6 +555,13 @@ final class AppSettings {
         }
     }
 
+    /// Writes the session's audio to disk, so neither a backup nor settings.json carries it.
+    var liveTranscriptKeepsRecording: Bool {
+        didSet {
+            defaults.set(liveTranscriptKeepsRecording, forKey: Key.liveTranscriptKeepsRecording.rawValue)
+        }
+    }
+
     var calendarShowInLauncher: Bool {
         didSet {
             defaults.set(calendarShowInLauncher, forKey: Key.calendarShowInLauncher.rawValue)
@@ -892,6 +899,7 @@ final class AppSettings {
             defaults.string(forKey: Key.liveTranscriptEngine.rawValue).flatMap(SpeechEngine.init)
             ?? .apple
         liveTranscriptAutoCleanup = defaults.bool(forKey: Key.liveTranscriptAutoCleanup.rawValue)
+        liveTranscriptKeepsRecording = defaults.bool(forKey: Key.liveTranscriptKeepsRecording.rawValue)
         calendarShowInLauncher =
             defaults.object(forKey: Key.calendarShowInLauncher.rawValue) == nil
             || defaults.bool(forKey: Key.calendarShowInLauncher.rawValue)

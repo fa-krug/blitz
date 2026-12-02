@@ -30,11 +30,16 @@ struct LiveTranscriptSettingsView: View {
                     Button("Open System Settings…") { Permissions.openSystemAudioSettings() }
                 }
                 .settingsEnabled(settings.liveTranscriptEnabled)
+                Toggle(isOn: $settings.liveTranscriptKeepsRecording) {
+                    SettingsRowTitle(.liveTranscriptLiveTranscript, "Keep the recording")
+                    Text("Holds the audio in a temporary file until the transcript closes, to save it.")
+                }
+                .settingsEnabled(settings.liveTranscriptEnabled)
             } footer: {
                 Text(
-                    "Records only while a transcript runs. Audio stays in memory and is "
-                        + "transcribed on this Mac, in Dictation’s language; the text is kept "
-                        + "only if you copy or save it."
+                    "Records only while a transcript runs. Audio stays in memory unless you keep "
+                        + "the recording, and is transcribed on this Mac, in Dictation’s language; "
+                        + "the text is kept only if you copy or save it."
                 )
                 .foregroundStyle(.secondary)
             }

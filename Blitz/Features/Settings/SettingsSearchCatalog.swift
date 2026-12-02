@@ -583,6 +583,9 @@ enum SettingsSearchCatalog {
             .liveTranscriptLiveTranscript, "Enable Live Transcript",
             keywords: ["microphone", "system audio", "permission", "record"]),
         .init(
+            .liveTranscriptLiveTranscript, "Keep the recording",
+            keywords: ["audio", "file", "save", "download", "m4a", "recording"]),
+        .init(
             group: .liveTranscriptSpeechModel, "Speech model",
             keywords: ["engine", "parakeet", "qwen", "whisper", "local model", "download", "apple"]),
         .init(

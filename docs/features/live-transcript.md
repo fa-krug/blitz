@@ -7,7 +7,8 @@ shows the two as one running transcript in a floating panel that never takes the
 the call it sits over. The microphone is **You**; the system audio is split by voice into
 **Speaker 1**, **Speaker 2** and so on ([Participants](#participants)), falling back to **System**
 where no voice can be told. **Stop Live Transcript** finalizes the text and leaves it in the panel
-to copy or save as Markdown. Nothing is written anywhere unless the user saves it. With AI on, a
+to copy or save as Markdown. Nothing is written anywhere unless the user saves it, or keeps the
+recording ([The recording](#the-recording)). With AI on, a
 model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
 
 `Features/LiveTranscript/` holds:
@@ -33,6 +34,8 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
 | `Service/SpeakerDiarizer.swift` | System audio in, off-main feature extraction and clustering, the `SpeakerTimeline` out |
 | `Model/EchoCanceller.swift` | `EchoCanceller`: the speakers' echo taken out of the microphone, with the tap as the reference |
 | `Service/EchoCancellingStream.swift` | Both captures in, on one clock, through `EchoCanceller`, cleaned microphone audio out |
+| `Model/RecordingAligner.swift` | `RecordingAligner`: the microphone and the tap on one clock, as stereo frames to write |
+| `Service/SessionRecorder.swift` | The session's audio in a temporary lossless file, for Save Recording |
 | `Service/AudioResampler.swift` | `AudioResampler`, one stream's conversion, and `CapturedBuffer`, a buffer copied off a capture thread |
 | `UI/LiveTranscriptCoordinator.swift` | The consent gate, the session's phases and token, the cleanup worker, Copy, Save and Close |
 | `UI/LiveTranscriptWindowController.swift` | Shows, hides and sizes the panel; seats its traffic lights |
@@ -63,10 +66,14 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
 - **Unkept text is never dropped by the user's own gesture without a question.** Closing the panel
   and starting anew both ask, through `DialogController`, while the transcript's plain text differs
   from what was last copied or saved. Turning the feature off and quitting discard silently.
-- **Audio never leaves memory.** Buffers are copied into an in-process stream and dropped once their
-  analyzer has read them; nothing is written to disk or sent anywhere, and the speech model runs on
-  device. A downloaded model gets each passage over a pipe to its own helper process, and the open
-  audio is held only until it is cut. The only file is the one the user picks in the save panel.
+- **Audio never leaves memory unless the user keeps the recording.** Buffers are copied into an
+  in-process stream and dropped once their analyzer has read them; nothing is sent anywhere, and the
+  speech model runs on device. A downloaded model gets each passage over a pipe to its own helper
+  process, and the open audio is held only until it is cut. With **Keep the recording** off, the
+  only file is the one the user picks in the save panel; on, one temporary file per session, deleted
+  as the session is let go ([The recording](#the-recording)).
+- **`liveTranscriptKeepsRecording` is excluded from backups and has no settings.json key**, since
+  it writes recorded audio to disk. It is read once per session, as Start begins.
 - **System audio is everything but Blitz, and its grant is unreadable.** The tap excludes Blitz's own
   process, so nothing Blitz plays lands in the transcript. No public API reports System Audio
   Recording, so a denial is not an error: the System side stays silent and only You is transcribed.
@@ -375,6 +382,24 @@ history like any copy. **Save** (⌘S) runs an `NSSavePanel` for a `.md` file an
 atomically; it works mid-recording, and later words make the transcript unkept again. Either one
 records the plain text as kept, which is what the close and start questions compare against.
 
+### The recording
+
+With **Keep the recording** on in Settings, read as Start begins, a `SessionRecorder` takes both
+captures beside the echo canceller and writes them as they come to an Apple Lossless `.m4a` at
+16 kHz: the **microphone as captured**, before its echo is cancelled, on the left, and the **system
+audio** on the right — what the models and the diarizer hear, so a session that went wrong can be
+replayed through them. Each side is resampled to 16 kHz mono, and the tap is placed on the
+microphone's clock by when its first buffer was captured, as the echo canceller places it but with
+no lead; `RecordingAligner` holds the microphone 0.5 s for the tap, then writes without it, and a
+late tap's samples are dropped. Silence pads a gap or the shorter side at the end.
+
+The file lives in the temp folder under `<bundle id>.live-transcript`, so a Dev build never shares
+it. The panel's **Save Recording** shows for such a session and is enabled once it stops and the
+file is closed; it copies the file to where the save panel says, as `Transcript yyyy-MM-dd
+HH-mm.m4a`. A recording not yet saved counts as unkept for the close and start questions, like
+text. Letting the session go — closing, starting anew, turning the feature off, quitting — deletes
+the folder, a crashed session's file included.
+
 `LiveTranscriptPanel` is a titled, closable, resizable, full-size-content, nonactivating panel at
 `.floating`, on every Space and beside full-screen apps, which stays up when Blitz deactivates and
 never becomes main. `canBecomeKey` is false until a mouse-down on the panel and false again on
@@ -391,7 +416,7 @@ drawn title band the way Notes seats them, with zoom disabled.
 The view is Notes' recipe — scrim, glass, the panel corner clip — with a title band drawn by SwiftUI
 over a hidden title bar: a drag region, the centred status (a pulsing dot while recording, the phase,
 the clock, and the language under them) and a frosted capsule of Stop, Clean Up and the
-Cleaned/Original switch, Copy and Save, with Blitz's own tooltips. Clean Up shows only while AI is on
+Cleaned/Original switch, Copy, Save and Save Recording, with Blitz's own tooltips. Clean Up shows only while AI is on
 and turns into a spinner while the worker is busy; the switch shows once anything is cleaned or left out, AI on
 or not, since Copy and Save follow it. The transcript scrolls under that band through
 `edgeDissolve()`. Each block shows its speaker and start; volatile words, and a chunk the model is

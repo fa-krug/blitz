@@ -47,6 +47,7 @@ struct LiveTranscriptTest {
         chunkCuts()
         chunkPreviews()
         chunkEvents()
+        recordingAlignment()
         settingsKeys()
         print("\(passes) passed, \(failures) failed")
         exit(failures == 0 ? 0 : 1)
@@ -362,6 +363,10 @@ struct LiveTranscriptTest {
             "the file name carries no colon or slash",
             LiveTranscript.fileName(startedAt: startedAt, timeZone: utc)
                 == "Transcript 2026-11-30 14-05.md")
+        check(
+            "the recording shares the transcript's name",
+            LiveTranscript.fileName(startedAt: startedAt, extension: "m4a", timeZone: utc)
+                == "Transcript 2026-11-30 14-05.m4a")
         check(
             "the file name follows the time zone",
             LiveTranscript.fileName(
@@ -1352,9 +1357,40 @@ struct LiveTranscriptTest {
                 == nil)
     }
 
+    // MARK: - Recording
+
+    static func recordingAlignment() {
+        var aligner = RecordingAligner(lag: 2)
+        let early = aligner.appendLeft([1, 2, 3])
+        check("the microphone waits out the lag", early.left == [1] && early.right == [0])
+        aligner.appendRight([10, 20, 30], at: 0)
+        let next = aligner.appendLeft([4])
+        check(
+            "the tap lands on the microphone's clock, minus what was written",
+            next.left == [2] && next.right == [20])
+        aligner.appendRight([50], at: 4)
+        let rest = aligner.finish()
+        check(
+            "finishing pads the shorter side and keeps a gap silent",
+            rest.left == [3, 4, 0] && rest.right == [30, 0, 50] && aligner.written == 5)
+
+        var late = RecordingAligner(lag: 0)
+        _ = late.appendLeft([1, 1])
+        late.appendRight([7, 8], at: 0)
+        check("a tap later than the lag is dropped", late.finish() == ([], []))
+        var ahead = RecordingAligner(lag: 0)
+        ahead.appendRight([5, 6], at: 1)
+        let tail = ahead.finish()
+        check("a tap ahead of the microphone waits for it", tail.left == [0, 0, 0] && tail.right == [0, 5, 6])
+    }
+
     static func settingsKeys() {
         let excluded = SettingsBackupCoverage.deliberatelyExcluded
         let mirrored = SettingsBackupCoverage.mirrored
+        check(
+            "keeping the recording never rides a backup",
+            excluded[AppSettingsKey.liveTranscriptKeepsRecording.rawValue] != nil
+                && mirrored.values.allSatisfy { $0 != .liveTranscriptKeepsRecording })
         check(
             "liveTranscriptEnabled never rides a backup",
             excluded[AppSettingsKey.liveTranscriptEnabled.rawValue] != nil

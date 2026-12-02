@@ -429,8 +429,10 @@ struct LiveTranscript: Sendable, Equatable {
         }
     }
 
-    static func fileName(startedAt: Date, timeZone: TimeZone = .current) -> String {
-        "Transcript \(formatter("yyyy-MM-dd HH-mm", timeZone).string(from: startedAt)).md"
+    static func fileName(
+        startedAt: Date, extension pathExtension: String = "md", timeZone: TimeZone = .current
+    ) -> String {
+        "Transcript \(formatter("yyyy-MM-dd HH-mm", timeZone).string(from: startedAt)).\(pathExtension)"
     }
 
     private func participantNumbers() -> [TranscriptSpeaker: Int] {
