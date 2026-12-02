@@ -473,7 +473,8 @@ final class LiveTranscriptCoordinator {
         let budget = aiBudget
         guard
             let request = TranscriptCleanupPrompt.request(
-                for: ids, in: transcript, context: budget.context)
+                for: ids, in: transcript, context: budget.context,
+                vocabulary: TranscriptCleanupPrompt.vocabulary(from: settings.liveTranscriptVocabulary))
         else { return false }
         let texts = Dictionary(
             transcript.segments.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })

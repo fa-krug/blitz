@@ -71,6 +71,9 @@ struct SettingsFileTest {
         check(
             "live cleanup is an ordinary preference, so the file carries it",
             SettingsFileKey(rawValue: "liveTranscript.autoCleanup") == .liveTranscriptAutoCleanup)
+        check(
+            "the cleanup vocabulary grants nothing, so the file carries it",
+            SettingsFileKey(rawValue: "liveTranscript.vocabulary") == .liveTranscriptVocabulary)
     }
 
     // MARK: - Values

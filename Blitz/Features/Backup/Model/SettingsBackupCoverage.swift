@@ -79,7 +79,8 @@ enum SettingsBackupCoverage {
         "dictationLiveInsertion": .dictationLiveInsertion,
         "dictationAdaptsCapitalization": .dictationAdaptsCapitalization,
         "liveTranscriptEngine": .liveTranscriptEngine,
-        "liveTranscriptAutoCleanup": .liveTranscriptAutoCleanup
+        "liveTranscriptAutoCleanup": .liveTranscriptAutoCleanup,
+        "liveTranscriptVocabulary": .liveTranscriptVocabulary
     ]
 
     /// The `SettingsData` fields no `AppSettings` key stands behind, and what they read instead.

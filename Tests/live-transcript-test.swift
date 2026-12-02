@@ -37,6 +37,7 @@ struct LiveTranscriptTest {
         promptContext()
         promptReplies()
         promptParticipantLabels()
+        promptVocabulary()
         timelineSpeakers()
         timelineParts()
         voiceWindows()
@@ -868,6 +869,47 @@ struct LiveTranscriptTest {
                 == "Fine.")
     }
 
+    static func promptVocabulary() {
+        check(
+            "vocabulary splits at commas and lines and trims each term",
+            TranscriptCleanupPrompt.vocabulary(from: " Avodaq,NocoBase \n\n Vercel ,\r\nKarin  ")
+                == ["Avodaq", "NocoBase", "Vercel", "Karin"])
+        check(
+            "the first spelling of a term wins",
+            TranscriptCleanupPrompt.vocabulary(from: "NocoBase, nocobase\nNOCOBASE, Vercel")
+                == ["NocoBase", "Vercel"])
+        check(
+            "blank vocabulary is no terms",
+            TranscriptCleanupPrompt.vocabulary(from: " , \n ,, ").isEmpty)
+        let flood = (1...500).map { "Term\($0)" }.joined(separator: ", ")
+        let kept = TranscriptCleanupPrompt.vocabulary(from: flood)
+        check(
+            "a huge paste is cut to the cap, whole terms from the start",
+            kept.first == "Term1" && kept.count < 500
+                && kept.joined(separator: ", ").count <= TranscriptCleanupPrompt.vocabularyLimit
+                && kept == (1...kept.count).map { "Term\($0)" })
+        check(
+            "the cap leaves room on device",
+            TranscriptCleanupPrompt.vocabularyLimit <= TranscriptAIBudget.onDevice.characters)
+
+        var transcript = LiveTranscript()
+        transcript.apply(text: "we host it on virtual", start: .seconds(1), isFinal: true, from: .you)
+        let ids = transcript.segments.map(\.id)
+        check(
+            "the vocabulary follows the speakers",
+            TranscriptCleanupPrompt.request(
+                for: ids, in: transcript, context: 600, vocabulary: ["Avodaq", "Vercel"])?.message
+                == "Speakers: You\n\nVocabulary: Avodaq, Vercel\n\nLines:\n1 You: we host it on virtual")
+        check(
+            "no terms, no vocabulary line",
+            TranscriptCleanupPrompt.request(for: ids, in: transcript, context: 600)?.message
+                .contains("Vocabulary:") == false)
+        check(
+            "the instructions say what the vocabulary is for",
+            TranscriptCleanupPrompt.instructions.contains("\"Vocabulary\" line")
+                && TranscriptCleanupPrompt.instructions.contains("exactly as listed"))
+    }
+
     // MARK: - Diarization
 
     static func timeline(_ events: [SpeakerClusterer.Event]) -> SpeakerTimeline {
@@ -928,6 +970,10 @@ struct LiveTranscriptTest {
         let none = SpeakerTimeline().parts(
             of: words([("hi", 0)]), text: "hi", start: .zero, end: .seconds(1), offset: .zero)
         check("with no voices the words stay System", none.map(\.speaker) == [.system])
+        let reply = speakers.parts(
+            of: words([("Yeah", 9_000)]), text: "Yeah", start: .seconds(9), end: .milliseconds(9_400),
+            offset: .zero)
+        check("a reply beyond every window takes the nearest voice", reply.map(\.speaker) == [.participant(1)])
         let untimed = speakers.parts(
             of: [], text: "hello", start: .seconds(1), end: .seconds(2), offset: .seconds(1))
         check(
@@ -1398,6 +1444,6 @@ struct LiveTranscriptTest {
         check(
             "the file cannot switch Live Transcript on",
             SettingsFileKey.allCases.filter { $0.rawValue.lowercased().contains("transcript") }
-                == [.liveTranscriptEngine, .liveTranscriptAutoCleanup])
+                == [.liveTranscriptEngine, .liveTranscriptAutoCleanup, .liveTranscriptVocabulary])
     }
 }

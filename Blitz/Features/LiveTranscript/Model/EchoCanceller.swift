@@ -27,6 +27,8 @@ struct EchoCanceller {
     private static let gainFloor: Float = 0.06
     /// What is left under this share of the echo just removed is echo too: nobody here is talking.
     private static let nearSpeech: Float = 0.25
+    /// The microphone stands 3 dB over the predicted echo once someone here talks over it.
+    private static let overEcho: Float = 2
     /// Once someone here talks, 320 ms stay open, so a word's soft end is not cut.
     private static let hangover = 20
     /// Blocks held back so a word's first syllable opens with it, before the evidence built up.
@@ -187,10 +189,12 @@ struct EchoCanceller {
             microphoneLevel = 0.95 * microphoneLevel + 0.05 * vDSP.meanSquare(block)
             remainderLevel = 0.95 * remainderLevel + 0.05 * vDSP.meanSquare(error)
             trained = trained || microphoneLevel > 10 * remainderLevel
-            let talking =
-                trained && vDSP.meanSquare(error) >= Self.nearSpeech * vDSP.meanSquare(foregroundEcho)
-            adaptBackground(toward: backgroundResidual, slowly: talking)
             let predicted = vDSP.meanSquare(foregroundEcho)
+            // A stale filter leaves a loud remainder too; only a microphone over its echo is talk.
+            let talking =
+                trained && vDSP.meanSquare(error) >= Self.nearSpeech * predicted
+                && vDSP.meanSquare(block) >= Self.overEcho * predicted
+            adaptBackground(toward: backgroundResidual, slowly: talking)
             if !talking, predicted > Self.activeLevel {
                 leakage = 0.9 * leakage + 0.1 * min(1, vDSP.meanSquare(error) / predicted)
             }

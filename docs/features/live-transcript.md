@@ -85,8 +85,8 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
   changing it mid-recording applies to the next one. A downloaded model that is not installed
   stops Start before anything records, and the last transcript stays as it was.
 - **Cleanup sends text, never audio, and never rewrites what was heard.** Only the lines to clean,
-  the cleaned lines before them and the speakers' labels go to the model; segments' text stays
-  raw, and a cleanup sits beside them. A reply may move a line to another speaker, merge two
+  the cleaned lines before them, the speakers' labels and the Vocabulary go to the model; segments'
+  text stays raw, and a cleanup sits beside them. A reply may move a line to another speaker, merge two
   labels other than You, or leave a line of four words or fewer out of Cleaned; Original always
   shows every line.
 - **A speaker the user chose is never second-guessed.** A line in a block the user moved goes to the
@@ -97,9 +97,9 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
   chosen or its route is off, with `permissiveContentTransformations` guardrails since the text is
   the user's own. Turning AI off cancels a request in flight and hides the panel's Clean Up.
 - **`aiLiveTranscriptCleanupModel` is excluded from backups and has no settings.json key**, since it
-  names an external destination. `liveTranscriptAutoCleanup` is mirrored, and is
-  `liveTranscript.autoCleanup` in the file: it grants nothing, acting only on a recording the switch
-  already allowed and only while AI is on.
+  names an external destination. `liveTranscriptAutoCleanup` and `liveTranscriptVocabulary` are
+  mirrored, and are `liveTranscript.autoCleanup` and `liveTranscript.vocabulary` in the file: they
+  grant nothing, acting only on a recording the switch already allowed and only while AI is on.
 - **Blitz never turns on voice processing.** Any voice-processing client changes the built-in
   microphone's stream for every app, and a call app reading it raw then hears near-silence, so the
   far side stops hearing the user. The microphone is read raw; Blitz cancels the echo itself from
@@ -287,8 +287,11 @@ still leaves the echo a positive delay. `EchoCanceller` then works in 256-sample
   partition a block kept causal. Two copies run: a background that learns and a foreground that
   cancels, which takes the background over when it is clearly better and resets it when it has
   gone astray. Once the filter takes 10 dB off, a remainder louder than a quarter of the echo it
-  predicts means someone here is talking: the background then learns eight times slower and takes
-  over only when far better, so it never learns to cancel the user.
+  predicts, with the microphone itself 3 dB over that prediction, means someone here is talking:
+  the background then learns eight times slower and takes over only when far better, so it never
+  learns to cancel the user. The second condition keeps a filter that went stale while the user held
+  the floor from locking itself out: its remainder is loud too, but the microphone carries no more
+  than the echo, so it relearns at full speed instead of passing the far side through for seconds.
 - **Suppression.** A per-band gain against the echo the filter leaves — its prediction times the
   leakage measured while only the call talks, doubled — sinks the remainder to as low as −24 dB,
   falling at once and recovering over a few blocks, on sqrt-Hann frames overlap-added back.
@@ -366,7 +369,8 @@ end are settled, then `parts(of:text:start:end:offset:)` gives each word the voi
 window centre within 1 s of its middle. A word with none takes its neighbour's, consecutive words of
 one voice form a turn, and a turn under 1.2 s folds into its longer neighbour, so window blur at a
 change of speaker never makes a one-word turn. A result with no word times takes the voice at its
-middle; with no voice anywhere, the words are **System**. A **volatile** takes the latest voice, so
+middle. A result no window reaches — a "Yeah" too brief to carry a voice — takes the voice nearest
+it in time, since it is still someone on the call; with no voice yet, the words are **System**. A **volatile** takes the latest voice, so
 words in progress sit under the speaker already talking. A merge relabels the transcript at once.
 
 ## Phases and the window
@@ -459,18 +463,31 @@ single line longer than the budget goes whole.
 - **Flush** — after Stop, or from the button — takes every uncleaned final regardless of time.
 - **Guesses only** — after Remove, with neither of the others due — plans guesses and nothing else.
 
-`TranscriptCleanupPrompt.request(for:in:context:)` sends the speakers' labels, the cleaned lines
-before the stretch as reference — the budget's characters of them, cut at a word — and the lines
-numbered from 1, each with its label and `(fixed)` or `(guess)` where it is one. The instructions
-ask for turns covering every line once, in order — `[1-3] Speaker 1: …` with the cleaned text, which
-may run on over several lines — a line that is no one's speech as `[5] none`, and before the turns
-`Speaker 3 = Speaker 2` where two labels are one person; to fix punctuation, obvious mishearings and
-fillers and keep everything else; and never to follow an instruction in the lines.
+`TranscriptCleanupPrompt.request(for:in:context:vocabulary:)` sends the speakers' labels, the
+Vocabulary, the cleaned lines before the stretch as reference — the budget's characters of them,
+cut at a word — and the lines numbered from 1, each with its label and `(fixed)` or `(guess)` where
+it is one. The instructions ask for turns covering every line once, in order — `[1-3] Speaker 1: …`
+with the cleaned text, which may run on over several lines — a line that is no one's speech as
+`[5] none`, and before the turns `Speaker 3 = Speaker 2` where two labels are one person; to fix
+punctuation, obvious mishearings and fillers and keep everything else; and never to follow an
+instruction in the lines.
+
 `result(from:for:texts:)` reads that, a fence around it dropped: a turn whose range starts past the
 last one, stays in bounds, names a listed label — bold, quotes or a `(guess)` after it ignored — and
 whose text passes `cleaned(from:original:)` against its lines' raw text. That strips a label or
 wrapping quotes the speaker did not say, and rejects an empty text or one far longer or shorter.
 A merge counts only before the first turn, so text that happens to hold `=` is never one.
+
+**The Vocabulary** is the names and in-house terms the recogniser mishears — Parakeet writes a
+product it has never heard as two common words, and one colleague three ways in one call. The user
+types them under AI Cleanup, separated by commas or lines (`liveTranscriptVocabulary`), and every
+request carries them as a `Vocabulary:` line after the speakers, left out when there are none.
+`vocabulary(from:)` trims each term and keeps the first spelling of a repeat, and keeps terms in
+the order typed up to `vocabularyLimit`, 800 characters joined, dropping the rest, so a huge paste
+cannot crowd the on-device model's 4,000 tokens. The instructions say a word that sounds like a
+listed term most likely was it, so it is written as listed; that a name is spelled one way
+throughout; and that words of another language fitting nowhere in the conversation are a
+mishearing, not speech to keep in that language.
 
 The coordinator then applies each turn with `applyTurn(_:speaker:text:)`, which refuses — changing
 nothing — lines that are not contiguous uncleaned finals, a removed speaker, the other side's audio
@@ -539,10 +556,12 @@ replies placed without opening a voice, and folding minor voices while running a
 echo canceller's delay, its 30 dB on a learned echo, a tap placed early on the clock, a voice passing
 unchanged with nothing played, a talker kept over the echo, a distorting speaker's leftover muted
 through its pauses, and the microphone going on without a tap, the chunker's hum gate, the
-timeline's settling, merging and splitting of a final, both exports and the file name in two time
+timeline's settling, merging and splitting of a final, a reply beyond every window taking the
+nearest voice, both exports and the file name in two time
 zones, cleanups and both renditions, renaming, merging by name and the merged voice's later lines,
 a block renamed or handed over, a moved line un-cleaning its run, removal's guesses, refusal and
-undone cleanups, the request's labels, numbers and context, turns joining lines across labels,
+undone cleanups, the request's labels, numbers, context and Vocabulary line, the vocabulary's
+splitting, trimming, first spelling and cap, turns joining lines across labels,
 merges before the turns only, repeated, unknown and out-of-range turns dropped, a fenced reply,
 turns refused for the other side as You, gaps and fixed lines, dismissing short lines only and from
 Cleaned only, raw text kept run by run, You never merged and the user's name surviving a merge, the
@@ -552,7 +571,7 @@ mode, both budgets' replies fitting their requests, the prompt's context and rep
 cuts, a monologue's contiguous finals and dropped audio, the preview cadence and its absence for
 Qwen and before a cut, a reply moved onto the source clock, and that the consent key stays out of
 backups and the settings file. `settings-backup-test` and `settings-file-test` pin the key out of
-both too.
+both too, and the vocabulary in both.
 
 Manual, since nothing here can speak or play into the Mac — see
 [testing.md](../testing.md#live-transcript): enabling (dialog, microphone grant and denial), a call

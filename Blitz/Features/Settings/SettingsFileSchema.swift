@@ -97,6 +97,7 @@ enum SettingsFileSchema {
             return bind(settings, \.dictationAdaptsCapitalization)
         case .liveTranscriptEngine: return bind(settings, \.liveTranscriptEngine)
         case .liveTranscriptAutoCleanup: return bind(settings, \.liveTranscriptAutoCleanup)
+        case .liveTranscriptVocabulary: return bind(settings, \.liveTranscriptVocabulary)
         case .navigationEnabled: return bind(settings, \.navigationEnabled)
         case .menuSearchShowsAppleMenu: return bind(settings, \.menuSearchShowsAppleMenu)
         case .menuSearchDisabledApps: return bind(settings, \.menuSearchDisabledApps)
