@@ -96,6 +96,7 @@ enum AppSettingsKey: String, CaseIterable {
     case liveTranscriptAutoCleanup = "liveTranscriptAutoCleanup"
     case liveTranscriptVocabulary = "liveTranscriptVocabulary"
     case liveTranscriptKeepsRecording = "liveTranscriptKeepsRecording"
+    case liveTranscriptRemembersVoices = "liveTranscriptRemembersVoices"
     case meetingBrowser = "meetingBrowser"
     case menuBarEvents = "menuBarEvents"
     case calendarMenuBarDisplay = "calendarMenuBarDisplay"

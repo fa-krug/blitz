@@ -109,6 +109,36 @@ final class SpeechModelManager {
     func transcribe(
         _ samples: [Float], model: SpeechModel, language: String? = nil
     ) async throws -> SpeechModelWire.Transcription {
+        let response = try await submit(
+            samples, model: model, language: model.isQwen ? language : nil, job: .transcribe)
+        guard let transcription = response.transcription else { throw Failure.unavailable }
+        return transcription
+    }
+
+    /// The voices in up to ten seconds of 16 kHz audio, from the voice model.
+    func voices(in samples: [Float]) async throws -> [SpeechModelWire.Voice] {
+        let response = try await submit(samples, model: .voices, language: nil, job: .voices)
+        guard let voices = response.voices else { throw Failure.unavailable }
+        return voices
+    }
+
+    /// The microphone without what the speakers played; `resets` begins a new recording's state.
+    func removeEcho(
+        microphone: [Float], speakers: [Float], resets: Bool
+    ) async throws -> [Float] {
+        guard microphone.count == speakers.count else { throw Failure.unavailable }
+        let response = try await submit(
+            microphone + speakers, model: .echo, language: nil, job: .echo, resets: resets)
+        guard let cleaned = response.samples, cleaned.count == microphone.count else {
+            throw Failure.unavailable
+        }
+        return cleaned
+    }
+
+    private func submit(
+        _ samples: [Float], model: SpeechModel, language: String?, job: SpeechModelWire.Job,
+        resets: Bool = false
+    ) async throws -> SpeechModelWire.Response {
         try Task.checkCancellation()
         guard removing != model else { throw Failure.busy }
         guard isInstalled(model) else { throw Failure.notInstalled }
@@ -116,10 +146,11 @@ final class SpeechModelManager {
         releaseTasks[model] = nil
         pending[model, default: 0] += 1
         let previous = lanes[model]
-        let request = Task { [weak self] () throws -> SpeechModelWire.Transcription in
+        let request = Task { [weak self] () throws -> SpeechModelWire.Response in
             await previous?.value
             guard let self else { throw CancellationError() }
-            return try await self.run(samples, model: model, language: language)
+            return try await self.run(
+                samples, model: model, language: language, job: job, resets: resets)
         }
         lanes[model] = Task { _ = try? await request.value }
         defer {
@@ -151,16 +182,17 @@ final class SpeechModelManager {
     }
 
     private func run(
-        _ samples: [Float], model: SpeechModel, language: String?
-    ) async throws -> SpeechModelWire.Transcription {
+        _ samples: [Float], model: SpeechModel, language: String?, job: SpeechModelWire.Job,
+        resets: Bool
+    ) async throws -> SpeechModelWire.Response {
         try Task.checkCancellation()
         do {
             let worker = try workers[model] ?? makeWorker()
             workers[model] = worker
             let request = SpeechModelWire.Request(
                 id: UUID(), model: model, directory: directory(for: model),
-                sampleCount: samples.count, language: model.isQwen ? language : nil)
-            return try await worker.transcribe(samples, request: request) { [weak self] in
+                sampleCount: samples.count, language: language, job: job, resets: resets)
+            return try await worker.run(samples, request: request) { [weak self] in
                 guard let self, self.workers[model] === worker else { return }
                 self.loadedModels.insert(model)
             }

@@ -93,6 +93,13 @@ struct LiveTranscript: Sendable, Equatable {
     private var cleanedIDs: Set<UUID> = []
     /// What the user called a speaker, in place of its default label.
     private(set) var names: [TranscriptSpeaker: String] = [:]
+    /// Who a voice is by the meeting itself or a remembered voice; the user's own name wins.
+    private(set) var automaticNames: [TranscriptSpeaker: String] = [:]
+    /// Who a model thinks a voice is, offered to the user and never applied on its own.
+    private(set) var suggestedNames: [TranscriptSpeaker: String] = [:]
+    private var dismissedSuggestions: Set<TranscriptSpeaker> = []
+    /// Off while the call plays on headphones, where the microphone hears no speakers to filter.
+    var filtersEcho = true
     /// Taken out by the user; a later line of theirs lands on a neighbour's speaker as a guess.
     private(set) var removed: Set<TranscriptSpeaker> = []
     /// Merged speakers, so a voice's later lines follow the person it turned out to be.
@@ -163,6 +170,36 @@ struct LiveTranscript: Sendable, Equatable {
         }
         if names[.participant(into)] == nil { names[.participant(into)] = names[.participant(from)] }
         names[.participant(from)] = nil
+        automaticNames[.participant(from)] = nil
+        if suggestedNames[.participant(into)] == nil {
+            suggestedNames[.participant(into)] = suggestedNames[.participant(from)]
+        }
+        suggestedNames[.participant(from)] = nil
+    }
+
+    /// Replaces every automatic name at once, since each comes from the whole meeting as it stands.
+    mutating func setAutomaticNames(_ automatic: [Int: String]) {
+        automaticNames = Dictionary(
+            uniqueKeysWithValues: automatic.compactMap { id, name in
+                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : (TranscriptSpeaker.participant(id), trimmed)
+            })
+    }
+
+    /// A model's guess at who a voice is; dropped once the user names that speaker themselves.
+    mutating func suggest(_ name: String, for speaker: TranscriptSpeaker) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, speaker != .you, speaker != .system, names[speaker] == nil,
+            !dismissedSuggestions.contains(speaker), speakers.contains(speaker),
+            label(of: speaker) != trimmed
+        else { return }
+        suggestedNames[speaker] = trimmed
+    }
+
+    /// A dismissed guess stays dismissed for that voice, whatever later passes suggest.
+    mutating func dismissSuggestion(for speaker: TranscriptSpeaker) {
+        suggestedNames[speaker] = nil
+        dismissedSuggestions.insert(speaker)
     }
 
     // MARK: - Speakers the user corrects
@@ -176,6 +213,7 @@ struct LiveTranscript: Sendable, Equatable {
             return
         } else {
             names[speaker] = name.isEmpty ? nil : name
+            suggestedNames[speaker] = nil
         }
     }
 
@@ -327,6 +365,8 @@ struct LiveTranscript: Sendable, Equatable {
         for (alias, target) in aliases where target == speaker { aliases[alias] = other }
         aliases[speaker] = other
         names[speaker] = nil
+        automaticNames[speaker] = nil
+        suggestedNames[speaker] = nil
     }
 
     private func resolved(_ speaker: TranscriptSpeaker) -> TranscriptSpeaker {
@@ -445,7 +485,7 @@ struct LiveTranscript: Sendable, Equatable {
     }
 
     private func label(of speaker: TranscriptSpeaker, numbering: [TranscriptSpeaker: Int]) -> String {
-        if let name = names[speaker] { return name }
+        if let name = names[speaker] ?? automaticNames[speaker] { return name }
         return switch speaker {
         case .you: "You"
         case .system: "System"
@@ -462,6 +502,7 @@ struct LiveTranscript: Sendable, Equatable {
 
     /// The raw microphone hears the speakers; what it overheard belongs to the other side.
     private mutating func dropEchoes(near start: Duration) {
+        guard filtersEcho else { return }
         let candidates = segments.filter {
             $0.speaker == .you && $0.source == .microphone && $0.isFinal && !isCleaned($0.id)
                 && start >= $0.start - TranscriptEcho.lookback

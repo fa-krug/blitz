@@ -1,18 +1,44 @@
 import Foundation
 
-protocol SpeechRecognizer {
-    func transcribe(_ samples: [Float], language: String?) throws -> SpeechModelWire.Transcription
+/// A loaded model: one request's samples in, its response out.
+protocol HelperModel {
+    func answer(_ request: SpeechModelWire.Request, samples: [Float]) throws -> SpeechModelWire.Response
 }
 
-extension QwenRecognizer: SpeechRecognizer {
-    func transcribe(_ samples: [Float], language: String?) throws -> SpeechModelWire.Transcription {
-        SpeechModelWire.Transcription(text: try transcribe(samples, language: language), words: [])
+extension QwenRecognizer: HelperModel {
+    func answer(_ request: SpeechModelWire.Request, samples: [Float]) throws -> SpeechModelWire.Response {
+        guard request.job == .transcribe else { throw SpeechInferenceError.incompatibleModel }
+        let text = try transcribe(samples, language: request.language)
+        return SpeechModelWire.Response(
+            id: request.id, status: .result,
+            transcription: SpeechModelWire.Transcription(text: text, words: []))
     }
 }
 
-extension ParakeetRecognizer: SpeechRecognizer {
-    func transcribe(_ samples: [Float], language: String?) throws -> SpeechModelWire.Transcription {
-        try transcribe(samples)
+extension ParakeetRecognizer: HelperModel {
+    func answer(_ request: SpeechModelWire.Request, samples: [Float]) throws -> SpeechModelWire.Response {
+        guard request.job == .transcribe else { throw SpeechInferenceError.incompatibleModel }
+        return SpeechModelWire.Response(
+            id: request.id, status: .result, transcription: try transcribe(samples))
+    }
+}
+
+extension VoiceSegmenter: HelperModel {
+    func answer(_ request: SpeechModelWire.Request, samples: [Float]) throws -> SpeechModelWire.Response {
+        guard request.job == .voices else { throw SpeechInferenceError.incompatibleModel }
+        return SpeechModelWire.Response(id: request.id, status: .result, voices: try voices(in: samples))
+    }
+}
+
+extension EchoRemover: HelperModel {
+    func answer(_ request: SpeechModelWire.Request, samples: [Float]) throws -> SpeechModelWire.Response {
+        guard request.job == .echo, samples.count % 2 == 0 else {
+            throw SpeechInferenceError.incompatibleModel
+        }
+        let half = samples.count / 2
+        let cleaned = try clean(
+            microphone: samples[..<half], speakers: samples[half...], resets: request.resets)
+        return SpeechModelWire.Response(id: request.id, status: .result, samples: cleaned)
     }
 }
 
@@ -23,7 +49,7 @@ enum SpeechModelHelper {
         let input = FileHandle.standardInput
         let output = FileHandle.standardOutput
         guard fcntl(output.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { exit(1) }
-        var recognizer: (any SpeechRecognizer)?
+        var recognizer: (any HelperModel)?
         var loaded: SpeechModel?
         do {
             while let request = try PipeFraming.read(
@@ -39,10 +65,8 @@ enum SpeechModelHelper {
                     recognizer = nil
                     loaded = nil
                     do {
-                        recognizer = try autoreleasepool { () throws -> any SpeechRecognizer in
-                            request.model.isQwen
-                                ? try QwenRecognizer(directory: request.directory)
-                                : try ParakeetRecognizer(directory: request.directory, model: request.model)
+                        recognizer = try autoreleasepool { () throws -> any HelperModel in
+                            try load(request.model, from: request.directory)
                         }
                         loaded = request.model
                     } catch {
@@ -69,10 +93,8 @@ enum SpeechModelHelper {
                         throw SpeechInferenceError.invalidAudio
                     }
                     do {
-                        let transcription = try recognizer.transcribe(samples, language: request.language)
                         try PipeFraming.write(
-                            SpeechModelWire.Response(
-                                id: request.id, status: .result, transcription: transcription),
+                            try recognizer.answer(request, samples: samples),
                             to: output, maximum: SpeechModelWire.maximumMessageBytes)
                     } catch {
                         try PipeFraming.write(
@@ -83,6 +105,15 @@ enum SpeechModelHelper {
             }
         } catch {
             exit(1)
+        }
+    }
+
+    private static func load(_ model: SpeechModel, from directory: URL) throws -> any HelperModel {
+        switch model {
+        case .qwenSmall, .qwenLarge: try QwenRecognizer(directory: directory)
+        case .redux, .ultra: try ParakeetRecognizer(directory: directory, model: model)
+        case .voices: try VoiceSegmenter(directory: directory)
+        case .echo: try EchoRemover(directory: directory)
         }
     }
 }

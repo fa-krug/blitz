@@ -285,6 +285,11 @@ private struct TranscriptBlockView: View {
                 .pointerStyle(.link)
                 .disabled(!hasFinalText)
                 .accessibilityHint("Rename, reassign or remove this speaker")
+                if let suggestion = coordinator.suggestedName(for: block.speaker) {
+                    Text("Maybe \(suggestion)?")
+                        .font(Theme.Typography.rowTrailing)
+                        .foregroundStyle(Theme.Colors.textTertiary)
+                }
                 Text(block.start.formatted(.time(pattern: .hourMinuteSecond(padHourToLength: 2))))
                     .font(Theme.Typography.rowTrailing)
                     .monospacedDigit()
@@ -359,6 +364,16 @@ private struct SpeakerEditor: View {
                 )
                 .focused($nameFocused)
                 .onSubmit(renameEverywhere)
+            if let suggestion = coordinator.suggestedName(for: block.speaker) {
+                HStack(spacing: Theme.Spacing.xxs) {
+                    pill("Use “\(suggestion)”", tooltip: "Rename this speaker everywhere, as AI suggests") {
+                        coordinator.renameSpeaker(block.speaker, to: suggestion)
+                    }
+                    pill("Not Them", tooltip: "Dismiss AI’s suggestion") {
+                        coordinator.dismissSuggestion(for: block.speaker)
+                    }
+                }
+            }
             if !others.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: Theme.Spacing.xxs) {

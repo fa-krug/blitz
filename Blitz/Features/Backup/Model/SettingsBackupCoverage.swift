@@ -129,6 +129,8 @@ enum SettingsBackupCoverage {
             + "grant that.",
         AppSettingsKey.liveTranscriptKeepsRecording.rawValue:
             "Writes recorded audio to disk for the session; an import must not switch that on.",
+        AppSettingsKey.liveTranscriptRemembersVoices.rawValue:
+            "Keeps prints of people's voices on this Mac; an import must not switch that on.",
         AppSettingsKey.autoJoinMeetings.rawValue:
             "Arms the app to open meeting links unattended; an import must not switch that on.",
         AppSettingsKey.cameraPreview.rawValue:

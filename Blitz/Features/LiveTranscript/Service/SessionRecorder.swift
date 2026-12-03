@@ -113,7 +113,7 @@ final class SessionRecorder {
             guard !Task.isCancelled else { break }
             switch item {
             case .near(let buffer, let arrived):
-                guard let samples = Self.samples(of: buffer, through: &nearResampler) else { continue }
+                guard let samples = nearResampler.samples(of: buffer) else { continue }
                 // A buffer arrives once full, so its first sample was captured a buffer earlier.
                 let origin = nearOrigin ?? arrived - Self.duration(of: buffer)
                 nearOrigin = origin
@@ -121,7 +121,7 @@ final class SessionRecorder {
                 waitingFar = []
                 save(aligner.appendLeft(samples))
             case .far(let buffer, let arrived):
-                guard let samples = Self.samples(of: buffer, through: &farResampler) else { continue }
+                guard let samples = farResampler.samples(of: buffer) else { continue }
                 let began = arrived - Self.duration(of: buffer)
                 guard let nearOrigin else {
                     waitingFar.append((samples, began))
@@ -133,14 +133,6 @@ final class SessionRecorder {
         if !Task.isCancelled { save(aligner.finish()) }
         file.close()
         return !failed && !Task.isCancelled && aligner.written > 0
-    }
-
-    nonisolated private static func samples(
-        of buffer: AVAudioPCMBuffer, through resampler: inout AudioResampler
-    ) -> [Float]? {
-        guard let converted = resampler.convert(buffer), let channel = converted.floatChannelData?[0]
-        else { return nil }
-        return Array(UnsafeBufferPointer(start: channel, count: Int(converted.frameLength)))
     }
 
     nonisolated private static func duration(of buffer: AVAudioPCMBuffer) -> Duration {

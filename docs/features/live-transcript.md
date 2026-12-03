@@ -6,7 +6,7 @@ else the Mac plays, transcribes each on this Mac — with its own `SpeechAnalyze
 shows the two as one running transcript in a floating panel that never takes the keyboard from
 the call it sits over. The microphone is **You**; the system audio is split by voice into
 **Speaker 1**, **Speaker 2** and so on ([Participants](#participants)), falling back to **System**
-where no voice can be told. **Stop Live Transcript** finalizes the text and leaves it in the panel
+where no voice can be told, and named where the meeting says who they are ([Names](#names)). **Stop Live Transcript** finalizes the text and leaves it in the panel
 to copy or save as Markdown. Nothing is written anywhere unless the user saves it, or keeps the
 recording ([The recording](#the-recording)). With AI on, a
 model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
@@ -22,6 +22,11 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
 | `Model/VoiceFeatures.swift` | `VoiceFeatureExtractor`: 16 kHz audio to mel-cepstral frames through Accelerate |
 | `Model/SpeakerClustering.swift` | `VoiceStats`, `VoiceWindow`, `VoiceWindowBuilder` and `SpeakerClusterer`: windows of frames clustered online into voices |
 | `Model/SpeakerTimeline.swift` | `TranscriptWord` and `SpeakerTimeline`: who spoke in each window, and a final's split into its speakers |
+| `Model/VoiceTracker.swift` | `VoiceEmbedding`, `VoiceAnalysis` and `VoiceTracker`: the voice model's windows tracked into voices on the same cells, merged again at Stop |
+| `Model/MeetingParticipants.swift` | `MeetingParticipants`, `ParticipantNaming` and `MeetingRoster`: who is in the meeting, which voice that names, and Zoom's, Teams' and Meet's participant lists read from accessibility nodes |
+| `Model/VoiceProfiles.swift` | `VoiceProfile` and `VoiceRecognition`: remembered voices, matched and updated |
+| `Model/OutputRoute.swift` | `OutputRoute`: whether the Mac plays to headphones |
+| `Model/ReferenceTrack.swift` | `ReferenceTrack`, audio on the session's sample clock, and `MicrophoneDelivery`, the microphone switched between the echo path and raw on one index sequence |
 | `Model/TranscriptAIBudget.swift` | How much one cleanup request carries, on device and hosted |
 | `Model/TranscriptCleanupPlanner.swift` | Which stretch of finals is ready to clean and sort by speaker next |
 | `Model/TranscriptCleanupPrompt.swift` | The model's instructions, the request and its context, and how a reply's turns, dismissals and merges are read |
@@ -31,17 +36,20 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
 | `Service/LiveTranscriber.swift` | `LiveTranscriber`, the surface both engines share: start, append, events, finish, cancel |
 | `Service/StreamingTranscriber.swift` | One source's long-lived `SpeechAnalyzer`: buffers in, volatile and final events with word times out |
 | `Service/SpeechModelTranscriber.swift` | One source on a downloaded model: audio cut by `TranscriptChunker`, one request at a time through `SpeechModelManager` |
-| `Service/SpeakerDiarizer.swift` | System audio in, off-main feature extraction and clustering, the `SpeakerTimeline` out |
+| `Service/SpeakerDiarizer.swift` | System audio in, off-main clustering on the cepstral path or tracking through the Voice Model, the `SpeakerTimeline` out |
+| `Service/OutputRouteReader.swift` | The default output device from Core Audio, as an `OutputRoute` |
+| `Service/MeetingRosterReader.swift` | The running call apps, and the accessibility walk of their windows |
+| `Service/VoiceProfileStore.swift` | Remembered voices on disk, while Remember voices is on |
 | `Model/EchoCanceller.swift` | `EchoCanceller`: the speakers' echo taken out of the microphone, with the tap as the reference |
-| `Service/EchoCancellingStream.swift` | Both captures in, on one clock, through `EchoCanceller`, cleaned microphone audio out |
+| `Service/EchoCancellingStream.swift` | Both captures in, on one clock, through `EchoCanceller` and the Echo Model, cleaned microphone audio out, or the raw microphone on headphones |
 | `Model/RecordingAligner.swift` | `RecordingAligner`: the microphone and the tap on one clock, as stereo frames to write |
 | `Service/SessionRecorder.swift` | The session's audio in a temporary lossless file, for Save Recording |
 | `Service/AudioResampler.swift` | `AudioResampler`, one stream's conversion, and `CapturedBuffer`, a buffer copied off a capture thread |
-| `UI/LiveTranscriptCoordinator.swift` | The consent gate, the session's phases and token, the cleanup worker, Copy, Save and Close |
+| `UI/LiveTranscriptCoordinator.swift` | The consent gate, the session's phases and token, the route and roster watchers, names, the cleanup worker, Copy, Save and Close |
 | `UI/LiveTranscriptWindowController.swift` | Shows, hides and sizes the panel; seats its traffic lights |
 | `UI/LiveTranscriptPanel.swift` | The nonactivating `NSPanel`, its key rule and its Escape, ⌘S and ⌘W |
 | `UI/LiveTranscriptView.swift` | The title bar's status and actions, the empty state and the transcript list |
-| `Settings/LiveTranscriptSettingsView.swift` | The switch, the microphone and system-audio rows, AI Cleanup, the Commands section |
+| `Settings/LiveTranscriptSettingsView.swift` | The switch, the microphone and system-audio rows, Speakers & Echo, AI Cleanup, the Commands section |
 
 ## Invariants
 
@@ -85,7 +93,8 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
   changing it mid-recording applies to the next one. A downloaded model that is not installed
   stops Start before anything records, and the last transcript stays as it was.
 - **Cleanup sends text, never audio, and never rewrites what was heard.** Only the lines to clean,
-  the cleaned lines before them, the speakers' labels and the Vocabulary go to the model; segments'
+  the cleaned lines before them, the speakers' labels, the meeting's participants and the
+  Vocabulary go to the model; segments'
   text stays raw, and a cleanup sits beside them. A reply may move a line to another speaker, merge two
   labels other than You, or leave a line of four words or fewer out of Cleaned; Original always
   shows every line.
@@ -105,8 +114,23 @@ model can tidy the text as it goes or on request ([AI cleanup](#ai-cleanup)).
   far side stops hearing the user. The microphone is read raw; Blitz cancels the echo itself from
   the tap and filters what is left in text ([Echo](#echo)).
 - **Diarization runs on this Mac, from audio in memory.** It sees only the system tap, never the
-  microphone, keeps no audio beyond the frames of the window it is reading, and sends nothing
-  anywhere.
+  microphone, keeps no audio beyond the window it is reading — ten seconds on the Voice Model's
+  path, sent over the pipe to the speech-model helper — and sends nothing anywhere.
+- **A name from the meeting is never the user's.** Automatic names — the calendar's, the call app's,
+  a remembered voice's — sit under any name the user gave and are replaced whole each time they are
+  worked out; an AI's name is only ever a suggestion the user accepts or dismisses. Only names the
+  user gave or accepted are remembered.
+- **Names are read, never fetched.** The invitation comes from `CalendarStore`, only while the
+  Calendar feature is on and granted; the participant list from the call app's own window through
+  accessibility, only while the user has it open, and never its chat or a text field. Nothing is
+  clicked, opened or sent, and the names leave the Mac only in a cleanup request.
+- **Remembered voices are opt-in and stay on this Mac.** `liveTranscriptRemembersVoices` is off by
+  default, needs the Voice Model, is in `SettingsBackupCoverage.deliberatelyExcluded` and has no
+  settings.json key, so neither an import nor a file can start keeping voice prints.
+  `voice-profiles.json` lives in this build's Application Support folder, no backup carries it, and
+  Forget All deletes it.
+- **Headphones turn the echo path off, not the microphone.** While the default output is headphones
+  the microphone goes on raw and the text filter stands down; every other route keeps both.
 - **`Model/` imports Foundation and Accelerate only**, and takes the time zone as a parameter, so
   `live-transcript-test` compiles it as shipped.
 
@@ -251,6 +275,10 @@ Clicking a block's label opens an editor under it, with the label in a field:
   way as it lands. With AI on, the cleanup worker then cleans the guesses before anything else
   ([AI cleanup](#ai-cleanup)), and the model places them.
 
+- **Use "…"** appears when the AI suggested who the speaker is ([AI cleanup](#ai-cleanup)), and
+  renames them everywhere; **Not Them** dismisses it for good. The label carries "Maybe … ?" beside
+  it until then.
+
 A block is the run of one speaker's finals from its first, so the editor needs one settled word;
 Escape leaves the editor before it closes the window. Moving a line out of a cleaned run un-cleans
 the run, so it is cleaned again under its new speaker.
@@ -315,6 +343,24 @@ audio the chunker would send fell from 42–69 s to 7–32 s of about 80 s, with
 user's kept but where the echo is louder than the user and heavily distorted. It costs under half
 a percent of one core.
 
+**The Echo Model.** With it downloaded ([speech-models.md](speech-models.md#the-voice-and-echo-models)),
+`EchoCancellingStream` passes the filter's output on to it in 4,096-sample calls (256 ms) with the
+tap's samples for the same stretch of the clock beside them, so LocalVQE takes out what the linear
+filter left — the speaker's distortion, the room's late tail — and suppresses noise. It runs in the
+speech-model helper and adds about a call's length of delay. A call that fails ends the model's part
+for the session, and the filter's output goes on alone; the first call of a session, and the first
+after headphones, starts from zero state. Each session reads whether the model is installed as
+Start begins.
+
+**Headphones.** Every second the coordinator reads the default output device (`OutputRouteReader`):
+the built-in output with the jack's headphone source, or a Bluetooth or USB device named like a
+wearable (AirPods, Beats, a `WH-`/`WF-` model, a headset, earbuds) and not like a speaker (a Pill,
+a SoundLink, a Flip). On headphones the microphone hears no call, so `MicrophoneDelivery` hands on
+the raw microphone instead of the echo path's output, continuing from the same sample index so the
+switch neither repeats nor drops audio, and the transcript's `filtersEcho` is off, so a phrase the
+user says that the far side also says is never taken for an echo. Back on speakers both come back.
+The canceller keeps running throughout, so it is ready when they do.
+
 **Filtering.** The overheard copy is heard worse — words dropped, inserted or misheard — and is often joined
 to the user's own words in one microphone line. `TranscriptEcho.remainder` cuts out what is echo
 and keeps the rest, against the system finals that start from 15 s before the line to 4 s after
@@ -363,6 +409,78 @@ The tap mixes every remote voice into one stream, and macOS has no diarization A
   synthesized speech, plain, narrowband and with noise, and on a simulated one-on-one call.
 - **Timeline.** Each window's voice lands in `SpeakerTimeline` on the main actor, which knows how far
   every window is settled and which voice spoke last.
+- **How many.** When the calendar has a meeting under way as Start begins, the cap is its other
+  attendees plus one, for someone uninvited, never above eight ([Names](#names)).
+
+### The Voice Model
+
+With the **Voice Model** downloaded ([speech-models.md](speech-models.md#the-voice-and-echo-models)),
+read as Start begins, the diarizer takes another path to the same timeline: instead of features and
+KL divergence, every 2.5 s it sends the last ten seconds of the tap to the helper, which answers with
+up to three voices, each with the frames it speaks alone in and an embedding of how it sounds.
+`VoiceTracker` follows them across windows, as FluidAudio's streaming diarizer does:
+
+- **Assigning.** A window's voices with at least 0.4 s of clean speech are matched one-to-one with
+  the voices so far by cosine distance, closest pairs first, below pyannote 3.1's own threshold of
+  0.7045. A match within 0.5 with two seconds of speech teaches that voice, whose model is about a
+  minute of its latest speech. A voice matching none opens a new one with two seconds of its own;
+  past the cap it takes the nearest instead.
+- **Cells.** Each half-second cell of the window gets the voice with the most clean frames there, six
+  at least — a tenth of a second — or none. A window decides cells from its second second on, the
+  first window from its start, so every cell is decided again by each of the four windows that see
+  it, the latest with the most context.
+- **Merging.** Two voices whose models come within 0.6 merge at once, the younger into the older, and
+  a voice under six seconds a minute after it opened folds into its nearest.
+- **At Stop**, every voice is compared once more on all it said, with pyannote's offline threshold:
+  any two within 0.7045 merge, and every voice under six seconds folds. This is a merge pass over
+  the voices kept, not a second diarization of the audio.
+
+A window that fails is skipped, since the next three see the same audio again; a system final waits
+up to 5 s for its cells instead of 3. The voices' models also go to the coordinator for
+[remembered voices](#remembered-voices).
+
+### Names
+
+A voice is a number until something says who it is. `ParticipantNaming.names` works it out again
+whenever the voices or the meeting change, and `setAutomaticNames` replaces the transcript's
+automatic names with the answer:
+
+- **Remembered voices** first ([Remembered voices](#remembered-voices)).
+- **By elimination**: when exactly one voice is still unnamed and exactly one of the meeting's other
+  participants is still unaccounted for, that voice is that person. In a one-to-one call that names
+  the other side as soon as they speak.
+
+Who is in the meeting comes from two places, the call's own list preferred:
+
+- **The calendar.** As Start begins, `CalendarStore.invitees(at:)` takes the meeting under way —
+  started, or starting within five minutes, not all-day or declined, one with a call link first, then
+  the latest start — and its attendees that are people, minus the user and anyone who declined.
+- **The call app's participant list**, every five seconds while recording. `MeetingRosterReader`
+  walks the windows of Zoom, Teams (`com.microsoft.teams2`) and Google Meet in a Chromium browser
+  through accessibility, at most 1,500 elements in 400 ms with a 50 ms timeout each, skipping every
+  web page but a Meet call or Teams, every text field and Zoom's chat. `MeetingRoster` then finds
+  the one open list — Zoom's `Participants list` outline, Meet's `Participants` list, Teams'
+  `Attendees` outline — and reads its rows without the user's own, marked `(me)` or `(You)`, and
+  without role suffixes. A list must read the same for 15 s before it counts, since it fills in and
+  scrolls; closing it keeps the last one. The user's full name and the calendar's "me" are left out
+  too. With two call apps showing a list, neither counts.
+
+Either one lists **Participants** for the AI cleanup too ([AI cleanup](#ai-cleanup)).
+
+### Remembered voices
+
+With **Remember voices** on (it needs the Voice Model), as a session is let go —
+closing, starting anew, turning the feature off, quitting — each speaker the user named is
+remembered by the voice model's embedding of everything it said: a `VoiceProfile` of the name, the
+unit embedding and the seconds heard, in `voice-profiles.json`. A name already remembered, in any
+case, moves 30% toward the new recording. Under four seconds is never remembered, and the 200 most
+recent profiles are kept.
+
+In the next recording, a voice with four seconds of speech is named after a remembered one when
+their cosine similarity is at least 0.62 and 0.08 ahead of the next best, each remembered voice
+naming at most the closest of the voices it matches. **Forget All…** in Settings asks, then deletes
+the file. Names the AI suggested, or the meeting gave, are never remembered — only those the user
+typed or accepted.
 
 A **system final** waits — up to 3 s, in case the audio stopped — until the windows 1.5 s past its
 end are settled, then `parts(of:text:start:end:offset:)` gives each word the voice of the nearest
@@ -468,12 +586,14 @@ single line longer than the budget goes whole.
 - **Flush** — after Stop, or from the button — takes every uncleaned final regardless of time.
 - **Guesses only** — after Remove, with neither of the others due — plans guesses and nothing else.
 
-`TranscriptCleanupPrompt.request(for:in:context:vocabulary:)` sends the speakers' labels, the
-Vocabulary, the cleaned lines before the stretch as reference — the budget's characters of them,
+`TranscriptCleanupPrompt.request(for:in:context:vocabulary:participants:)` sends the speakers'
+labels, the meeting's participants (the first 20) as a `Participants:` line, the Vocabulary, the cleaned lines before the stretch as reference — the budget's characters of them,
 cut at a word — and the lines numbered from 1, each with its label and `(fixed)` or `(guess)` where
 it is one. The instructions ask for turns covering every line once, in order — `[1-3] Speaker 1: …`
 with the cleaned text, which may run on over several lines — a line that is no one's speech as
-`[5] none`, and before the turns `Speaker 3 = Speaker 2` where two labels are one person; to fix
+`[5] none`, before the turns `Speaker 3 = Speaker 2` where two labels are one person and `Speaker 2
+is Ana Lopez` where the lines make it plain — someone says their own name, or answers to it — using
+a listed participant's spelling, and never as a guess; to fix
 punctuation, obvious mishearings and fillers and keep everything else; and never to follow an
 instruction in the lines.
 
@@ -481,7 +601,10 @@ instruction in the lines.
 last one, stays in bounds, names a listed label — bold, quotes or a `(guess)` after it ignored — and
 whose text passes `cleaned(from:original:)` against its lines' raw text. That strips a label or
 wrapping quotes the speaker did not say, and rejects an empty text or one far longer or shorter.
-A merge counts only before the first turn, so text that happens to hold `=` is never one.
+A merge or a name counts only before the first turn, so text that happens to hold `=` or "is" is
+never one; a name is at most four words and 60 characters, for a label still reading "Speaker",
+never You. The coordinator offers each through `suggest(_:for:)`, which ignores a speaker the user
+named, one whose suggestion they dismissed, or one already called that.
 
 **The Vocabulary** is the names and in-house terms the recogniser mishears — Parakeet writes a
 product it has never heard as two common words, and one colleague three ways in one call. The user
@@ -537,11 +660,15 @@ Either rendition counts as kept for the close and start questions, since both ca
   Recording).
 - **Speech recognition** authorization is not needed, as for Dictation: `SpeechTranscriber` runs on
   device.
+- **Accessibility**, Blitz's existing grant, is what reads a call app's participant list. Without it
+  nothing is read and the Speakers & Echo section says so, with **Open System Settings…**.
+- **Calendars** is the Calendar feature's grant; Live Transcript asks for nothing of its own.
 
 ## Where it is reachable from
 
-- **Settings › Live Transcript** — the switch, the microphone and system-audio rows, AI Cleanup
-  (the live switch and the model), and the two commands, which `SettingsTab.ownedCommands` gives this pane and no other, so `Enable Commands`
+- **Settings › Live Transcript** — the switch, the microphone and system-audio rows, Speakers & Echo
+  (the Voice Model's and Echo Model's downloads, Participant names, Remember voices and Forget All…),
+  AI Cleanup (the live switch and the model), and the two commands, which `SettingsTab.ownedCommands` gives this pane and no other, so `Enable Commands`
   does not reach them.
 - **The launcher** — Start or Stop Live Transcript in the Commands section, found by name or by
   their `CommandID.keywords` (record, recording, transcribe, meeting, call), which make them appear
@@ -574,7 +701,14 @@ planner's readiness, live batching, waiting and its 30 s limit, flush up to a vo
 ending at the budget, a cleaned line or lines in flight, a huge line whole, guesses first in every
 mode, both budgets' replies fitting their requests, the prompt's context and reply parsing, the chunker's silence gate and voiced span, its pause, forced and silent
 cuts, a monologue's contiguous finals and dropped audio, the preview cadence and its absence for
-Qwen and before a cut, a reply moved onto the source clock, and that the consent key stays out of
+Qwen and before a cut, a reply moved onto the source clock, headphone routes by transport and name,
+the microphone switching between the echo path and raw without repeating or losing a sample, the
+voice tracker's first window, kept voices, its trusted cells, silence, the cap, a minor voice folding
+and the merge at Stop, the centroid's cap, remembered voices' matching, margin, one-to-one rule and
+update, participants' de-duplication, preference and cap, naming by elimination, Zoom's, Meet's and
+Teams' lists and which pages are read, automatic names under the user's, suggestions offered,
+dismissed, settled and carried through a merge, the echo filter off on headphones, the Participants
+line and its cap, names read from a reply, and that the consent key and Remember voices stay out of
 backups and the settings file. `settings-backup-test` and `settings-file-test` pin the key out of
 both too, and the vocabulary in both.
 
@@ -584,6 +718,10 @@ with headphones and with speakers (the far side stays out of You, and the call s
 user), a call with several remote participants, System Audio Recording granted and denied, a
 language whose model is not downloaded, a downloaded speech model installed and not, Parakeet's
 previews and Qwen's whole passages, focus staying in the call app until the panel is clicked,
-renaming, handing over and removing a speaker with AI on and off, Stop,
+renaming, handing over and removing a speaker with AI on and off, the Voice Model against the
+cepstral path on a three-person call, the Echo Model on laptop speakers, plugging headphones in and
+out mid-call, a one-to-one with a calendar invitation, Zoom's, Teams' and Meet's participant lists
+open and closed, a remembered voice named in the next call and Forget All, an AI suggestion
+accepted and dismissed, Stop,
 Copy into clipboard history, Save, the close and start questions, turning the feature off
 mid-recording, and quitting mid-recording.

@@ -84,6 +84,7 @@ extension SettingsAnchor {
 
     static let liveTranscriptLiveTranscript = Self(tab: .liveTranscript, title: "Live Transcript")
     static let liveTranscriptSpeechModel = Self(tab: .liveTranscript, title: "Speech Model")
+    static let liveTranscriptSpeakers = Self(tab: .liveTranscript, title: "Speakers & Echo")
     static let liveTranscriptAICleanup = Self(tab: .liveTranscript, title: "AI Cleanup")
     static let liveTranscriptCommands = Self(tab: .liveTranscript, title: "Commands")
 

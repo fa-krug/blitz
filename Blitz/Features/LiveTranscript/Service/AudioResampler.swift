@@ -9,6 +9,14 @@ struct AudioResampler {
         self.format = format
     }
 
+    /// The buffer at the resampler's rate, as plain samples of its first channel.
+    mutating func samples(of buffer: AVAudioPCMBuffer) -> [Float]? {
+        guard let converted = convert(buffer), let channel = converted.floatChannelData?[0] else {
+            return nil
+        }
+        return Array(UnsafeBufferPointer(start: channel, count: Int(converted.frameLength)))
+    }
+
     mutating func convert(_ source: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
         if source.format == format { return source }
         if converter?.inputFormat != source.format {

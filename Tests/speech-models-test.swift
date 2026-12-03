@@ -39,11 +39,21 @@ struct SpeechModelsTest {
 
     static func catalog() {
         check(
-            "four models, Redux first",
-            SpeechModel.allCases == [.redux, .ultra, .qwenSmall, .qwenLarge])
+            "four recognisers, Redux first, then the voice and echo models",
+            SpeechModel.allCases == [.redux, .ultra, .qwenSmall, .qwenLarge, .voices, .echo]
+                && SpeechModel.allCases.filter(\.isRecognizer) == [.redux, .ultra, .qwenSmall, .qwenLarge])
         check(
             "models persist by name",
-            SpeechModel.allCases.map(\.rawValue) == ["redux", "ultra", "qwen-0.6b", "qwen-1.7b"])
+            SpeechModel.allCases.map(\.rawValue)
+                == ["redux", "ultra", "qwen-0.6b", "qwen-1.7b", "voices", "echo"])
+        check(
+            "the voice model is pyannote's segmentation and WeSpeaker's embedding",
+            SpeechModel.voices.requiredFiles
+                == ["pyannote_segmentation.mlmodelc", "wespeaker_v2.mlmodelc"]
+                && SpeechModel.echo.requiredFiles == ["localvqe-v1.3-4.8M-256ms.mlmodelc"])
+        check(
+            "a helper model is titled on its own",
+            SpeechModel.voices.title == "Voice Model" && SpeechModel.voices.family == nil)
         check(
             "every model is pinned to a full revision",
             SpeechModel.allCases.allSatisfy { $0.revision.count == 40 && !$0.repository.isEmpty })
@@ -63,8 +73,10 @@ struct SpeechModelsTest {
         check("Apple is the first engine", SpeechEngine.allCases.first == .apple)
         check("Apple downloads nothing", SpeechEngine.apple.model == nil)
         check(
-            "every model is an engine of the same name",
-            SpeechModel.allCases.allSatisfy { SpeechEngine(rawValue: $0.rawValue)?.model == $0 })
+            "every recogniser is an engine of the same name, and nothing else is",
+            SpeechModel.allCases.allSatisfy {
+                (SpeechEngine(rawValue: $0.rawValue)?.model == $0) == $0.isRecognizer
+            })
         check(
             "an engine titles itself after its model",
             SpeechEngine.ultra.title == "Parakeet · Ultra" && SpeechEngine.apple.title == "Apple")
@@ -97,6 +109,21 @@ struct SpeechModelsTest {
         check(
             "the sample cap is five minutes",
             SpeechModelWire.maximumSamples == 5 * 60 * SpeechModelWire.sampleRate)
+        let window = SpeechModelWire.Response(
+            id: UUID(), status: .result,
+            voices: (0..<3).map { _ in .init(frames: Array(repeating: true, count: 589), embedding: nil) })
+        check(
+            "a ten-second window's voices fit a frame",
+            ((try? JSONEncoder().encode(window))?.count ?? .max) < SpeechModelWire.maximumMessageBytes)
+        let echo = SpeechModelWire.Response(
+            id: UUID(), status: .result, samples: Array(repeating: -0.123456789, count: 4_096))
+        check(
+            "an echo call's microphone fits a frame",
+            ((try? JSONEncoder().encode(echo))?.count ?? .max) < SpeechModelWire.maximumMessageBytes)
+        let request = SpeechModelWire.Request(
+            id: UUID(), model: .ultra, directory: URL(fileURLWithPath: "/tmp"), sampleCount: 1,
+            language: nil)
+        check("a request transcribes unless it says otherwise", request.job == .transcribe && !request.resets)
     }
 
     static func framing() {
@@ -204,6 +231,21 @@ struct SpeechModelsTest {
         let both = try? await [first.text, second.text]
         check("requests to one model queue rather than refuse", both == ["redux 10 -", "redux 20 -"])
 
+        install(.voices, in: root)
+        install(.echo, in: root)
+        models.refreshInstalledModels()
+        let voices = try? await models.voices(in: samples)
+        check("the voice model answers with voices", voices?.first?.frames.count == 1_600)
+        let cleaned = try? await models.removeEcho(
+            microphone: [1, 2, 3], speakers: [4, 5, 6], resets: true)
+        check("the echo model answers with the microphone alone", cleaned == [1, 2, 3])
+        do {
+            _ = try await models.removeEcho(microphone: [1, 2], speakers: [1], resets: false)
+            check("echo removal needs as many speaker samples", false)
+        } catch {
+            check("echo removal needs as many speaker samples", true)
+        }
+
         do {
             _ = try await models.transcribe(
                 [Float](repeating: 0, count: FakeHelper.failingCount), model: .redux)
@@ -249,11 +291,28 @@ enum FakeHelper {
         {
             try? PipeFraming.write(
                 SpeechModelWire.Response(id: request.id, status: .ready), to: output, maximum: maximum)
-            _ = try? PipeFraming.readExactly(request.sampleCount * MemoryLayout<Float>.size, from: input)
+            let bytes = try? PipeFraming.readExactly(
+                request.sampleCount * MemoryLayout<Float>.size, from: input)
             guard request.sampleCount != failingCount else {
                 try? PipeFraming.write(
                     SpeechModelWire.Response(id: request.id, status: .failed), to: output,
                     maximum: maximum)
+                continue
+            }
+            if request.job != .transcribe {
+                let samples =
+                    bytes.map { data in
+                        data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+                    } ?? []
+                var response = SpeechModelWire.Response(id: request.id, status: .result)
+                if request.job == .voices {
+                    response.voices = [
+                        .init(frames: Array(repeating: true, count: samples.count), embedding: [1])
+                    ]
+                } else if request.resets {
+                    response.samples = Array(samples.prefix(samples.count / 2))
+                }
+                try? PipeFraming.write(response, to: output, maximum: maximum)
                 continue
             }
             let text = "\(request.model.rawValue) \(request.sampleCount) \(request.language ?? "-")"

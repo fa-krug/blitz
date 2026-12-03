@@ -49,6 +49,14 @@ struct LiveTranscriptTest {
         chunkPreviews()
         chunkEvents()
         recordingAlignment()
+        headphoneRoutes()
+        microphoneDelivery()
+        voiceTracking()
+        voiceRecognition()
+        participantNaming()
+        meetingRosters()
+        automaticNames()
+        promptNames()
         settingsKeys()
         print("\(passes) passed, \(failures) failed")
         exit(failures == 0 ? 0 : 1)
@@ -1430,9 +1438,384 @@ struct LiveTranscriptTest {
         check("a tap ahead of the microphone waits for it", tail.left == [0, 0, 0] && tail.right == [0, 5, 6])
     }
 
+    // MARK: - Headphones
+
+    static func headphoneRoutes() {
+        func route(
+            _ name: String, _ transport: OutputRoute.Transport, jack: Bool = false, uid: String = ""
+        )
+            -> OutputRoute
+        {
+            OutputRoute(name: name, uid: uid, transport: transport, jackHeadphones: jack)
+        }
+        check(
+            "wearables by name are headphones",
+            [
+                route("Mia’s AirPods Pro", .bluetooth), route("WH-1000XM5", .bluetooth),
+                route("Bose QC45", .bluetooth), route("Jabra Evolve2 65 Headset", .usb),
+                route("Galaxy Buds2", .bluetooth)
+            ].allSatisfy(\.isHeadphones))
+        check(
+            "speakers, displays and unknown outputs are not",
+            ![
+                route("MacBook Pro Speakers", .builtIn), route("JBL Flip 6", .bluetooth),
+                route("Bose SoundLink Flex", .bluetooth), route("Beats Pill", .bluetooth),
+                route("LG UltraFine", .other), route("Living Room", .other),
+                route("USB Audio Device", .usb)
+            ].contains(where: \.isHeadphones))
+        check(
+            "the built-in jack with headphones in is headphones",
+            route("External Headphones", .builtIn, uid: "BuiltInHeadphoneOutputDevice").isHeadphones
+                && route("MacBook Pro Speakers", .builtIn, jack: true).isHeadphones)
+    }
+
+    static func microphoneDelivery() {
+        var delivery = MicrophoneDelivery()
+        delivery.appendRaw([1, 2, 3, 4])
+        delivery.appendProcessed([10, 20])
+        check("on speakers the echo path's samples go on", delivery.next(onHeadphones: false) == [10, 20])
+        check("as far as it has caught up", delivery.next(onHeadphones: false).isEmpty)
+        check(
+            "headphones carry on from the same index with raw samples",
+            delivery.next(onHeadphones: true) == [3, 4])
+        delivery.appendRaw([5, 6])
+        delivery.appendProcessed([30, 40, 50, 60, 70])
+        check(
+            "back on speakers nothing repeats and nothing is lost",
+            delivery.next(onHeadphones: false) == [50, 60, 70] && delivery.delivered == 7)
+        var track = ReferenceTrack()
+        track.append([1, 2], startingAt: 5)
+        check(
+            "a reference reads silence where nothing landed",
+            track.slice(from: 4, count: 4) == [0, 1, 2, 0])
+        track.drop(before: 6)
+        check("dropped audio reads as silence", track.slice(from: 5, count: 2) == [0, 2])
+    }
+
+    // MARK: - Voice model
+
+    static func unit(_ values: [Float]) -> [Float] { VoiceEmbedding.normalized(values) ?? values }
+
+    /// A ten-second window with each voice clean over the given range of seconds.
+    static func window(
+        at start: Double, length: Double = 10, _ voices: [([Float]?, ClosedRange<Double>)]
+    ) -> VoiceAnalysis {
+        let frameStep = 0.016875
+        let frames = Int(length / frameStep)
+        return VoiceAnalysis(
+            start: .milliseconds(Int(start * 1_000)), length: .milliseconds(Int(length * 1_000)),
+            voices: voices.map { embedding, range in
+                VoiceAnalysis.Voice(
+                    frames: (0..<frames).map { range.contains(Double($0) * frameStep) },
+                    embedding: embedding)
+            })
+    }
+
+    static func speakers(of events: [SpeakerClusterer.Event]) -> [Int: Int?] {
+        var cells: [Int: Int?] = [:]
+        for case .assigned(let cell, let speaker) in events { cells[cell] = speaker }
+        return cells
+    }
+
+    static func voiceTracking() {
+        let anna = unit([1, 0, 0, 0])
+        let ben = unit([0, 1, 0, 0])
+        let annaAgain = unit([0.95, 0.2, 0.1, 0])
+        var tracker = VoiceTracker()
+        let first = speakers(of: tracker.add(window(at: 0, [(anna, 0...4.9), (ben, 5...9.9)])))
+        check(
+            "the first window names its voices in the order heard",
+            first[2] == 0 && first[15] == 1 && tracker.voices.count == 2)
+        check("its cells start at the beginning", first[0] != nil)
+        let second = speakers(of: tracker.add(window(at: 2.5, [(annaAgain, 0...6)])))
+        check(
+            "a later window keeps a voice it has heard before",
+            second[8] == 0 && tracker.voices.count == 2)
+        check(
+            "a later window leaves its first second to the windows before",
+            second[VoiceWindow.index(nearest: .milliseconds(2_750))] == nil
+                && second[VoiceWindow.index(nearest: .milliseconds(4_000))] != nil)
+        let silence = speakers(of: tracker.add(window(at: 5, [])))
+        check("a window without speech assigns nobody", silence.values.allSatisfy { $0 == nil })
+
+        var capped = VoiceTracker(maximumVoices: 1)
+        _ = capped.add(window(at: 0, [(anna, 0...9.9)]))
+        let forced = speakers(of: capped.add(window(at: 2.5, [(ben, 3...9.9)])))
+        check(
+            "past the meeting's size a new voice is the nearest known one",
+            capped.voices.count == 1 && forced[12] == 0)
+
+        var minor = VoiceTracker()
+        _ = minor.add(window(at: 0, [(anna, 0...9.9)]))
+        _ = minor.add(window(at: 2.5, [(anna, 0...6), (ben, 6.5...9.9)]))
+        var folded: [SpeakerClusterer.Event] = []
+        for step in 2...30 {
+            folded += minor.add(window(at: Double(step) * 2.5, [(anna, 0...9.9)]))
+        }
+        check(
+            "a voice that barely spoke in its first minute folds into the nearest",
+            folded.contains(.merged(from: 1, into: 0)) && minor.voices.count == 1)
+
+        var twice = VoiceTracker()
+        _ = twice.add(window(at: 0, [(anna, 0...9.9)]))
+        let close = unit([0.33, 0.944, 0, 0])
+        _ = twice.add(window(at: 2.5, [(anna, 0...3), (close, 3.5...9.9)]))
+        let opened = twice.voices.count
+        let end = twice.finish()
+        check(
+            "at Stop, voices closer than pyannote's threshold are one",
+            opened == 2 && end.contains(.merged(from: 1, into: 0)) && twice.voices.count == 1)
+
+        var centroid = VoiceEmbedding.Centroid(anna, seconds: 50)
+        centroid.add(ben, seconds: 50)
+        centroid.cap(at: 60)
+        check(
+            "a voice's history is capped but keeps its direction",
+            centroid.seconds == 60 && abs(centroid.direction[0] - centroid.direction[1]) < 1e-5)
+        check(
+            "embeddings compare by cosine",
+            abs(VoiceEmbedding.distance(anna, anna)) < 1e-6
+                && abs(VoiceEmbedding.distance(anna, ben) - 1) < 1e-6
+                && VoiceEmbedding.distance(anna, [1, 0]) == 2 && VoiceEmbedding.normalized([0, 0]) == nil)
+    }
+
+    static func voiceRecognition() {
+        let anna = unit([1, 0, 0, 0])
+        let ben = unit([0, 1, 0, 0])
+        let now = Date(timeIntervalSince1970: 1_000)
+        var profiles = VoiceRecognition.remembering(
+            ["Anna": .init(anna, seconds: 30), "Ben": .init(ben, seconds: 2)], in: [], at: now)
+        check("too little speech is never remembered", profiles.map(\.name) == ["Anna"])
+        profiles = VoiceRecognition.remembering(
+            ["anna": .init(unit([0, 0, 1, 0]), seconds: 30), "Ben": .init(ben, seconds: 20)], in: profiles,
+            at: now.addingTimeInterval(60))
+        let remembered = profiles.first { $0.name == "Anna" }
+        check(
+            "a remembered voice moves a little toward the new recording, under its first spelling",
+            profiles.count == 2 && remembered?.seconds == 60
+                && (remembered?.embedding[0] ?? 0) > (remembered?.embedding[2] ?? 1)
+                && (remembered?.embedding[2] ?? 0) > 0)
+        check("the most recent comes first", profiles.first?.name == "Anna")
+
+        let stored = [
+            VoiceProfile(name: "Anna", embedding: anna, seconds: 60, updated: now),
+            VoiceProfile(name: "Ben", embedding: ben, seconds: 60, updated: now)
+        ]
+        let heard: [Int: VoiceEmbedding.Centroid] = [
+            0: .init(unit([0.9, 0.1, 0, 0]), seconds: 20), 1: .init(unit([0.1, 0.95, 0, 0]), seconds: 20),
+            2: .init(unit([0, 0, 0, 1]), seconds: 20), 3: .init(anna, seconds: 1)
+        ]
+        check(
+            "close voices are named, strangers and short ones are not",
+            VoiceRecognition.matches(voices: heard, profiles: stored) == [0: "Anna", 1: "Ben"])
+        let between = unit([0.7, 0.7, 0, 0])
+        check(
+            "a voice as close to two remembered ones names neither",
+            VoiceRecognition.matches(voices: [0: .init(between, seconds: 20)], profiles: stored).isEmpty)
+        check(
+            "a remembered voice names only the closer of two",
+            VoiceRecognition.matches(
+                voices: [0: .init(unit([0.9, 0.1, 0, 0]), seconds: 20), 1: .init(anna, seconds: 20)],
+                profiles: stored) == [1: "Anna"])
+    }
+
+    static func participantNaming() {
+        let calendar = MeetingParticipants(
+            others: [" Ana Lopez ", "ana lopez", "", "Ben Ode"], source: .calendar)
+        check("each name once, trimmed", calendar.others == ["Ana Lopez", "Ben Ode"])
+        check("an invitation leaves room for one uninvited voice", calendar.voiceLimit == 3)
+        let roster = MeetingParticipants(others: ["Ana Lopez"], source: .roster)
+        check("the call's own list caps at who joined", roster.voiceLimit == 1)
+        let nobody = MeetingParticipants(others: [], source: .roster)
+        check(
+            "the roster wins over the invitation, and an empty one does not",
+            MeetingParticipants.preferred(calendar: calendar, roster: roster) == roster
+                && MeetingParticipants.preferred(calendar: calendar, roster: nobody) == calendar
+                && MeetingParticipants.preferred(calendar: nobody, roster: nil) == nil)
+        check(
+            "a big meeting is capped at the diarizer's limit",
+            MeetingParticipants(others: (1...20).map { "P\($0)" }, source: .roster).voiceLimit
+                == SpeakerClusterer.voiceLimit)
+
+        check(
+            "a one-to-one names its only voice",
+            ParticipantNaming.names(voices: [0], recognized: [:], participants: roster) == [0: "Ana Lopez"])
+        check(
+            "two voices and one name names neither",
+            ParticipantNaming.names(voices: [0, 1], recognized: [:], participants: roster).isEmpty)
+        check(
+            "a remembered voice is named and leaves the last name to the last voice",
+            ParticipantNaming.names(voices: [0, 1], recognized: [1: "Ben Ode"], participants: calendar)
+                == [1: "Ben Ode", 0: "Ana Lopez"])
+        check(
+            "one remembered name never names two voices",
+            ParticipantNaming.names(voices: [0, 1], recognized: [0: "Ben", 1: "ben"], participants: nil)
+                == [0: "Ben"])
+        check(
+            "without a meeting only remembered voices are named",
+            ParticipantNaming.names(voices: [0], recognized: [:], participants: nil).isEmpty)
+    }
+
+    static func meetingRosters() {
+        check(
+            "call apps by bundle",
+            MeetingRoster.app(bundleID: "us.zoom.xos") == .zoom
+                && MeetingRoster.app(bundleID: "com.microsoft.teams2") == .teams
+                && MeetingRoster.app(bundleID: "com.google.Chrome") == .meet
+                && MeetingRoster.app(bundleID: "com.apple.Safari") == nil)
+        check(
+            "only a Meet call's page is read in a browser",
+            MeetingRoster.readsWebArea(url: "https://meet.google.com/abc-defg-hij", in: .meet)
+                && !MeetingRoster.readsWebArea(url: "https://meet.google.com/landing", in: .meet)
+                && !MeetingRoster.readsWebArea(url: "https://mail.google.com/mail/u/0", in: .meet)
+                && !MeetingRoster.readsWebArea(url: "http://meet.google.com/abc-defg-hij", in: .meet)
+                && MeetingRoster.readsWebArea(url: "https://teams.microsoft.com/v2/", in: .teams))
+
+        var zoom: [MeetingAXNode] = [
+            .init(parent: nil, role: "AXWindow"),
+            .init(parent: 0, role: "AXOutline", title: "Participants list")
+        ]
+        for label in ["Ana Lopez (Host)", "Sam Kirk (Host, me)", "Ben Ode", "Cleo (Guest)"] {
+            let row = zoom.count
+            zoom.append(.init(parent: 1, role: "AXRow"))
+            zoom.append(.init(parent: row, role: "AXStaticText", title: label))
+        }
+        check(
+            "Zoom's list without the user or the roles",
+            MeetingRoster.others(in: zoom, app: .zoom) == ["Ana Lopez", "Ben Ode", "Cleo"])
+        check(
+            "no open list, no roster",
+            MeetingRoster.others(in: Array(zoom.prefix(1)), app: .zoom) == nil)
+
+        var meet: [MeetingAXNode] = [
+            .init(parent: nil, role: "AXWebArea", url: "https://meet.google.com/abc-defg-hij"),
+            .init(parent: 0, role: "AXList", title: "Participants")
+        ]
+        for (name, isUser) in [("Sam Kirk", true), ("Ana Lopez", false)] {
+            let row = meet.count
+            meet.append(.init(parent: 1, role: "AXGroup", title: name))
+            meet.append(.init(parent: row, role: "AXStaticText", title: name))
+            if isUser { meet.append(.init(parent: row, role: "AXStaticText", title: "(You)")) }
+        }
+        check("Meet's list without the user", MeetingRoster.others(in: meet, app: .meet) == ["Ana Lopez"])
+
+        var teams: [MeetingAXNode] = [
+            .init(parent: nil, role: "AXWindow"),
+            .init(parent: 0, role: "AXOutline", title: "Attendees")
+        ]
+        for (label, name) in [
+            ("Ana Lopez, Organizer, Muted", "Ana Lopez"), ("Sam Kirk (You), Presenter", "Sam Kirk (You)"),
+            ("Ben Ode, Unmuted", "Ben Ode")
+        ] {
+            let row = teams.count
+            teams.append(.init(parent: 1, role: "AXRow", title: label))
+            teams.append(.init(parent: row, role: "AXStaticText", title: name))
+        }
+        check(
+            "Teams's list by the name each row opens with",
+            MeetingRoster.others(in: teams, app: .teams) == ["Ana Lopez", "Ben Ode"])
+    }
+
+    static func automaticNames() {
+        var transcript = LiveTranscript()
+        transcript.apply(text: "Hi there.", start: .seconds(1), isFinal: true, from: .participant(0))
+        transcript.apply(text: "Morning.", start: .seconds(2), isFinal: true, from: .participant(1))
+        transcript.setAutomaticNames([0: " Ana Lopez ", 1: ""])
+        check(
+            "the meeting names a voice until the user does",
+            transcript.label(of: .participant(0)) == "Ana Lopez"
+                && transcript.label(of: .participant(1)) == "Speaker 2")
+        transcript.rename(.participant(0), to: "Ana")
+        check("the user's name wins", transcript.label(of: .participant(0)) == "Ana")
+        transcript.setAutomaticNames([:])
+        check(
+            "automatic names go when the meeting no longer says so",
+            transcript.label(of: .participant(0)) == "Ana")
+
+        transcript.suggest("Ben Ode", for: .participant(1))
+        transcript.suggest("Someone", for: .you)
+        transcript.suggest("Ana", for: .participant(0))
+        check(
+            "a suggestion is offered only for a voice the user has not named",
+            transcript.suggestedNames == [.participant(1): "Ben Ode"]
+                && transcript.label(of: .participant(1)) == "Speaker 2")
+        transcript.dismissSuggestion(for: .participant(1))
+        transcript.suggest("Ben Ode", for: .participant(1))
+        check("a dismissed suggestion stays dismissed", transcript.suggestedNames.isEmpty)
+
+        var renamed = LiveTranscript()
+        renamed.apply(text: "Hello.", start: .seconds(1), isFinal: true, from: .participant(0))
+        renamed.suggest("Cleo", for: .participant(0))
+        renamed.rename(.participant(0), to: "Cleo")
+        check("naming the speaker settles the suggestion", renamed.suggestedNames.isEmpty)
+
+        var merging = LiveTranscript()
+        merging.apply(text: "One.", start: .seconds(1), isFinal: true, from: .participant(0))
+        merging.apply(text: "Two.", start: .seconds(2), isFinal: true, from: .participant(1))
+        merging.suggest("Dana", for: .participant(1))
+        merging.relabel(participant: 1, as: 0)
+        check(
+            "a voice merged into another hands its suggestion on",
+            merging.suggestedNames == [.participant(0): "Dana"])
+
+        var headphones = LiveTranscript()
+        headphones.filtersEcho = false
+        headphones.apply(text: "Can everyone hear me?", start: .seconds(1), isFinal: true, from: .you)
+        headphones.apply(
+            text: "Can everyone hear me?", start: .seconds(1), isFinal: true, from: .participant(0))
+        check(
+            "on headphones the user's line that matches the call stays",
+            headphones.segments.contains { $0.speaker == .you })
+    }
+
+    static func promptNames() {
+        var transcript = LiveTranscript()
+        transcript.apply(text: "hi it's ana", start: .seconds(1), isFinal: true, from: .participant(0))
+        transcript.apply(text: "hi ana", start: .seconds(2), isFinal: true, from: .you)
+        let ids = transcript.segments.map(\.id)
+        let request = TranscriptCleanupPrompt.request(
+            for: ids, in: transcript, context: 600, participants: ["Ana Lopez", "Ben Ode"])
+        check(
+            "the meeting's participants follow the speakers",
+            request?.message.hasPrefix("Speakers: Speaker 1, You\n\nParticipants: Ana Lopez, Ben Ode\n\n")
+                == true)
+        check(
+            "no participants, no line",
+            TranscriptCleanupPrompt.request(for: ids, in: transcript, context: 600)?.message
+                .contains("Participants:") == false)
+        check(
+            "a big meeting's list is cut",
+            TranscriptCleanupPrompt.request(
+                for: ids, in: transcript, context: 600, participants: (1...40).map { "P\($0)" })?
+                .message.contains("P21") == false)
+        guard let request else { return }
+        let texts = Dictionary(uniqueKeysWithValues: transcript.segments.map { ($0.id, $0.text) })
+        let result = TranscriptCleanupPrompt.result(
+            from: """
+                **Speaker 1** is "Ana Lopez".
+                You is Sam
+                Speaker 1 is the person who answered the question about the launch date
+                [1] Speaker 1: Hi, it's Ana.
+                Speaker 1 is Ana
+                [2] You: Hi Ana.
+                """, for: request, texts: texts)
+        check(
+            "a name before the turns is read, a sentence or a late one is not",
+            result.names == [.init(speaker: .participant(0), name: "Ana Lopez")]
+                && result.turns.count == 2)
+        check(
+            "the instructions ask for names only when the lines make them plain",
+            TranscriptCleanupPrompt.instructions.contains("Speaker 2 is Ana Lopez")
+                && TranscriptCleanupPrompt.instructions.contains("never guess"))
+    }
+
     static func settingsKeys() {
         let excluded = SettingsBackupCoverage.deliberatelyExcluded
         let mirrored = SettingsBackupCoverage.mirrored
+        check(
+            "remembering voices never rides a backup",
+            excluded[AppSettingsKey.liveTranscriptRemembersVoices.rawValue] != nil
+                && mirrored.values.allSatisfy { $0 != .liveTranscriptRemembersVoices })
         check(
             "keeping the recording never rides a backup",
             excluded[AppSettingsKey.liveTranscriptKeepsRecording.rawValue] != nil

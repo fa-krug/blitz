@@ -228,8 +228,10 @@ final class AppCore {
     @ObservationIgnored private(set) lazy var dictationCoordinator = DictationCoordinator(
         settings: settings, hotKeys: hotKeys, injector: textInjector, speechModels: speechModels,
         settingsCoordinator: settingsCoordinator, core: self)
+    @ObservationIgnored private(set) lazy var voiceProfiles = VoiceProfileStore()
     @ObservationIgnored private(set) lazy var liveTranscriptCoordinator = LiveTranscriptCoordinator(
-        settings: settings, appIndex: appIndex, speechModels: speechModels, core: self)
+        settings: settings, appIndex: appIndex, speechModels: speechModels, calendar: calendarStore,
+        voiceProfiles: voiceProfiles, core: self)
     @ObservationIgnored private(set) lazy var quickActionCoordinator = QuickActionCoordinator(
         settings: settings, store: quickActionSettings, customActions: customQuickActions,
         injector: textInjector, appIndex: appIndex, hotKeys: hotKeys, favorites: favorites,

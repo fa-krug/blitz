@@ -256,6 +256,30 @@ final class CalendarStore {
             attendees: Self.attendees(of: match))
     }
 
+    /// Who else was invited to the meeting under way, people only, for Live Transcript's names.
+    func invitees(at now: Date) -> (others: [String], me: String?)? {
+        guard let eventStore, let meeting = MeetingEvent.underway(in: events, at: now),
+            let calendar = eventStore.calendar(withIdentifier: meeting.calendarID)
+        else { return nil }
+        let predicate = eventStore.predicateForEvents(
+            withStart: meeting.start, end: meeting.end.addingTimeInterval(1), calendars: [calendar])
+        guard
+            let match = eventStore.events(matching: predicate).first(where: { event in
+                event.startDate.map { Self.occurrenceID(of: event, start: $0) } == meeting.id
+            })
+        else { return nil }
+        let people = (match.attendees ?? []).filter {
+            $0.participantType == .person || $0.participantType == .unknown
+        }
+        func name(of participant: EKParticipant) -> String? {
+            participant.name ?? MeetingLink.address(of: participant.url)
+        }
+        return (
+            people.filter { !$0.isCurrentUser && $0.participantStatus != .declined }.compactMap(name),
+            people.first(where: \.isCurrentUser).flatMap(name)
+        )
+    }
+
     private static func attendees(of event: EKEvent) -> [MeetingDetails.Attendee] {
         let organizer = event.organizer?.url
         return (event.attendees ?? []).compactMap { participant in
