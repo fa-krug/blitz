@@ -24,7 +24,11 @@ final class LiveTranscriptCoordinator {
     private(set) var phase: Phase = .idle {
         didSet { applyListed() }
     }
-    private(set) var transcript = LiveTranscript()
+    private(set) var transcript = LiveTranscript() {
+        didSet { transcriptRevision &+= 1 }
+    }
+    /// Bumped on every change, so the view follows new words without comparing transcripts.
+    private(set) var transcriptRevision = 0
     /// When capture began; every timestamp in the transcript counts from here.
     private(set) var startedAt: Date?
     /// Set as capture ends, so the window's clock stops with it.

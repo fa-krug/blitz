@@ -64,7 +64,7 @@ struct LiveTranscript: Sendable, Equatable {
     }
 
     /// Consecutive segments of one speaker, as the view and both exports show them.
-    struct Block: Sendable, Identifiable {
+    struct Block: Sendable, Equatable, Identifiable {
         let id: UUID
         let speaker: TranscriptSpeaker
         let label: String
@@ -76,7 +76,7 @@ struct LiveTranscript: Sendable, Equatable {
         var text: String { pieces.map(\.text).joined(separator: " ") }
     }
 
-    struct Piece: Sendable, Identifiable {
+    struct Piece: Sendable, Equatable, Identifiable {
         enum Kind: Sendable {
             case cleaned
             case final
