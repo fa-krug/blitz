@@ -8,7 +8,8 @@ final class EchoRemover {
     private static let stateOutput = "out_"
 
     private let model: MLModel
-    private let stateShapes: [String: [Int]]
+    private let callShape: [Int]
+    private let stateShapes: [String: (shape: [Int], type: MLMultiArrayDataType)]
     private var states: [String: MLMultiArray] = [:]
 
     init(directory: URL) throws {
@@ -21,15 +22,16 @@ final class EchoRemover {
             description.inputDescriptionsByName["ref"]?.multiArrayConstraint?.shape == microphone.shape,
             description.outputDescriptionsByName["enhanced"] != nil
         else { throw SpeechInferenceError.incompatibleModel }
-        var shapes: [String: [Int]] = [:]
+        var shapes: [String: (shape: [Int], type: MLMultiArrayDataType)] = [:]
         for (name, input) in description.inputDescriptionsByName where name.hasPrefix(Self.stateInput) {
             let state = String(name.dropFirst(Self.stateInput.count))
             guard let constraint = input.multiArrayConstraint,
                 description.outputDescriptionsByName[Self.stateOutput + state] != nil
             else { throw SpeechInferenceError.incompatibleModel }
-            shapes[state] = constraint.shape.map(\.intValue)
+            shapes[state] = (constraint.shape.map(\.intValue), constraint.dataType)
         }
         guard !shapes.isEmpty else { throw SpeechInferenceError.incompatibleModel }
+        callShape = microphone.shape.map(\.intValue)
         stateShapes = shapes
     }
 
@@ -60,10 +62,12 @@ final class EchoRemover {
 
     private func call(_ microphone: ArraySlice<Float>, _ speakers: ArraySlice<Float>) throws -> [Float] {
         if states.isEmpty {
-            for (name, shape) in stateShapes { states[name] = try SpeechTensor.zeros(shape) }
+            for (name, state) in stateShapes {
+                states[name] = try SpeechTensor.zeros(state.shape, type: state.type)
+            }
         }
         var inputs: [String: MLMultiArray] = [
-            "mic": try Self.array(microphone), "ref": try Self.array(speakers)
+            "mic": try array(microphone), "ref": try array(speakers)
         ]
         for (name, state) in states { inputs[Self.stateInput + name] = state }
         let features = try SpeechTensor.predict(model, inputs)
@@ -75,8 +79,8 @@ final class EchoRemover {
         return (0..<Self.samplesPerCall).map { enhanced[$0].floatValue }
     }
 
-    private static func array(_ samples: ArraySlice<Float>) throws -> MLMultiArray {
-        let array = try SpeechTensor.zeros([1, samplesPerCall])
+    private func array(_ samples: ArraySlice<Float>) throws -> MLMultiArray {
+        let array = try SpeechTensor.zeros(callShape)
         array.withUnsafeMutableBufferPointer(ofType: Float.self) { buffer, _ in
             for (index, sample) in samples.enumerated() { buffer[index] = sample }
         }

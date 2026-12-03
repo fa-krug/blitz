@@ -88,7 +88,7 @@ private struct LiveTranscriptSpeakersSection: View {
     @Environment(AppSettings.self) private var settings
     @State private var accessibilityTrusted = Permissions.isAccessibilityTrusted()
 
-    private var hasVoiceModel: Bool { core.speechModels.isInstalled(.voices) }
+    private var hasVoiceModel: Bool { core.speechModelCoordinator.manager.isInstalled(.voices) }
 
     var body: some View {
         @Bindable var settings = settings
@@ -114,10 +114,8 @@ private struct LiveTranscriptSpeakersSection: View {
                         : "Download the Voice Model first.")
             }
             .disabled(!hasVoiceModel)
-            if settings.liveTranscriptRemembersVoices {
-                SettingsRow(title: "Remembered voices") {
-                    Button("Forget All…") { core.liveTranscriptCoordinator.forgetVoices() }
-                }
+            SettingsRow(title: "Remembered voices") {
+                Button("Forget All…") { core.liveTranscriptCoordinator.forgetVoices() }
             }
         } header: {
             SettingsSectionHeader(.liveTranscriptSpeakers)

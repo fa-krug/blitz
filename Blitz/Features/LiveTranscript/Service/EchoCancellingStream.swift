@@ -94,7 +94,10 @@ final class EchoCancellingStream {
         }
 
         mutating func append(_ samples: [Float], onHeadphones: Bool) async -> [Float] {
-            guard let remove, !failed else { return samples }
+            guard let remove, !failed else {
+                defer { pending = [] }
+                return pending + samples
+            }
             pending += samples
             var out: [Float] = []
             while pending.count >= Self.call {

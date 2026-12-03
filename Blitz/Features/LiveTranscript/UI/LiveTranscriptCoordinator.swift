@@ -574,6 +574,7 @@ final class LiveTranscriptCoordinator {
         let heard = transcript.speakers.compactMap { speaker -> Int? in
             if case .participant(let id) = speaker { id } else { nil }
         }
+        if settings.liveTranscriptRemembersVoices { voiceProfiles.load() }
         let recognized =
             settings.liveTranscriptRemembersVoices
             ? VoiceRecognition.matches(voices: voices, profiles: voiceProfiles.profiles) : [:]
@@ -644,6 +645,10 @@ final class LiveTranscriptCoordinator {
     }
 
     func forgetVoices() {
+        guard !voiceProfiles.isEmpty else {
+            core.showMessage("No voices are remembered", tone: .neutral)
+            return
+        }
         Task {
             guard
                 await core.confirm(

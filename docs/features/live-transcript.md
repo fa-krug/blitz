@@ -478,8 +478,8 @@ recent profiles are kept.
 
 In the next recording, a voice with four seconds of speech is named after a remembered one when
 their cosine similarity is at least 0.62 and 0.08 ahead of the next best, each remembered voice
-naming at most the closest of the voices it matches. **Forget All…** in Settings asks, then deletes
-the file. Names the AI suggested, or the meeting gave, are never remembered — only those the user
+naming at most the closest of the voices it matches. Turning the switch off leaves them on disk
+unused; **Forget All…**, shown either way, asks, then deletes the file. Names the AI suggested, or the meeting gave, are never remembered — only those the user
 typed or accepted.
 
 A **system final** waits — up to 3 s, in case the audio stopped — until the windows 1.5 s past its
