@@ -32,7 +32,7 @@ struct SpeechEngineSection: View {
 }
 
 /// One model's download: ready to fetch, running with its progress, or installed.
-private struct SpeechModelDownloadRow: View {
+struct SpeechModelDownloadRow: View {
     @Environment(AppCore.self) private var core
     let model: SpeechModel
 

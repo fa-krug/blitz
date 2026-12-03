@@ -161,7 +161,9 @@ struct SpeakerClusterer {
     /// A voice still this small this long after it opened was one voice's odd moment.
     static let minorWindows = 12
     static let minorAge = 90
-    static let maximumVoices = 8
+    static let voiceLimit = 8
+    /// Fewer when the meeting says how many others are on the call.
+    let maximumVoices: Int
     /// About thirty seconds of frames, so a voice model keeps adapting.
     static let memory: Float = 3_000
 
@@ -176,6 +178,10 @@ struct SpeakerClusterer {
 
     private var voices: [Int: Voice] = [:]
     private var nextVoice = 0
+
+    init(maximumVoices: Int = SpeakerClusterer.voiceLimit) {
+        self.maximumVoices = max(1, maximumVoices)
+    }
     /// Windows that sounded new, waiting for enough of them to agree.
     private var candidates: [VoiceWindow] = []
 
@@ -197,9 +203,9 @@ struct SpeakerClusterer {
             events = settleCandidates()
         }
         candidates.append(window)
-        guard candidates.count >= Self.confirmingWindows, voices.count < Self.maximumVoices,
+        guard candidates.count >= Self.confirmingWindows, voices.count < maximumVoices,
             let stats = pooled(candidates)
-        else { return events + (voices.count < Self.maximumVoices ? [] : settleCandidates()) }
+        else { return events + (voices.count < maximumVoices ? [] : settleCandidates()) }
         let speaker = open(stats, at: candidates[0].index, windows: candidates.count)
         events += candidates.map { .assigned(window: $0.index, speaker: speaker) }
         candidates = []

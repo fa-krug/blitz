@@ -26,6 +26,15 @@ struct MeetingEvent: Identifiable, Hashable, Sendable {
     }
 
     func isInProgress(now: Date) -> Bool { start <= now && now < end }
+
+    /// The meeting a recording started now belongs to: a call link first, then the latest start.
+    static func underway(in events: [MeetingEvent], at now: Date) -> MeetingEvent? {
+        let soon = now.addingTimeInterval(5 * 60)
+        return events.filter { !$0.isAllDay && !$0.isDeclined && $0.start <= soon && now < $0.end }
+            .max { first, second in
+                (first.link == nil ? 0 : 1, first.start) < (second.link == nil ? 0 : 1, second.start)
+            }
+    }
 }
 
 extension MeetingEvent {

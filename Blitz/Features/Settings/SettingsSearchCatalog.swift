@@ -589,6 +589,15 @@ enum SettingsSearchCatalog {
             group: .liveTranscriptSpeechModel, "Speech model",
             keywords: ["engine", "parakeet", "qwen", "whisper", "local model", "download", "apple"]),
         .init(
+            group: .liveTranscriptSpeakers, "Speakers & Echo",
+            keywords: ["diarization", "voices", "echo", "speakers", "headphones", "participants"]),
+        .init(
+            .liveTranscriptSpeakers, "Participant names",
+            keywords: ["names", "zoom", "teams", "meet", "calendar", "attendees", "accessibility"]),
+        .init(
+            .liveTranscriptSpeakers, "Remember voices",
+            keywords: ["voice print", "recognize", "speaker", "names", "profile"]),
+        .init(
             group: .liveTranscriptAICleanup, "AI Cleanup",
             keywords: ["ai", "llm", "model", "tidy", "punctuation", "reasoning effort"]),
         .init(

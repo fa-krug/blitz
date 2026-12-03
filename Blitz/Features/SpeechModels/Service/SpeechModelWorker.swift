@@ -33,10 +33,11 @@ final class SpeechModelWorker: Sendable {
         Bundle.main.bundleURL.appending(path: "Contents/Helpers/SpeechModelHelper")
     }
 
-    func transcribe(
+    /// The helper's answer to one request; a result that is not one throws.
+    func run(
         _ samples: [Float], request: SpeechModelWire.Request,
         onReady: @escaping @MainActor @Sendable () -> Void
-    ) async throws -> SpeechModelWire.Transcription {
+    ) async throws -> SpeechModelWire.Response {
         try Task.checkCancellation()
         guard samples.count == request.sampleCount,
             (1...SpeechModelWire.maximumSamples).contains(samples.count)
@@ -83,14 +84,14 @@ final class SpeechModelWorker: Sendable {
                     }
                 }
             }
-            var transcription: SpeechModelWire.Transcription?
+            var result: SpeechModelWire.Response?
             for try await response in responses {
                 if response.status == .ready { await onReady() }
-                if response.status == .result { transcription = response.transcription }
+                if response.status == .result { result = response }
             }
             try Task.checkCancellation()
-            guard let transcription else { throw SpeechModelWire.Failure.unavailable }
-            return transcription
+            guard let result else { throw SpeechModelWire.Failure.unavailable }
+            return result
         } onCancel: {
             self.terminate()
         }

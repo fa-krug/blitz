@@ -53,6 +53,9 @@ struct LiveTranscriptSettingsView: View {
             )
             .settingsEnabled(settings.liveTranscriptEnabled)
 
+            LiveTranscriptSpeakersSection()
+                .settingsEnabled(settings.liveTranscriptEnabled)
+
             LiveTranscriptCleanupSection()
                 .settingsEnabled(settings.liveTranscriptEnabled && settings.aiEnabled)
 
@@ -77,6 +80,59 @@ struct LiveTranscriptSettingsView: View {
         Binding(
             get: { settings.liveTranscriptEnabled },
             set: { core.liveTranscriptCoordinator.setEnabled($0) })
+    }
+}
+
+private struct LiveTranscriptSpeakersSection: View {
+    @Environment(AppCore.self) private var core
+    @Environment(AppSettings.self) private var settings
+    @State private var accessibilityTrusted = Permissions.isAccessibilityTrusted()
+
+    private var hasVoiceModel: Bool { core.speechModelCoordinator.manager.isInstalled(.voices) }
+
+    var body: some View {
+        @Bindable var settings = settings
+        Section {
+            SpeechModelDownloadRow(model: .voices)
+            SpeechModelDownloadRow(model: .echo)
+            SettingsRow(
+                title: "Participant names",
+                subtitle: accessibilityTrusted
+                    ? "From the calendar invitation, or Zoom, Teams or Meet’s open participant list."
+                    : "Allow Accessibility to read Zoom, Teams or Meet’s open participant list.",
+                subtitleLineLimit: 2, anchor: .liveTranscriptSpeakers
+            ) {
+                if !accessibilityTrusted {
+                    Button("Open System Settings…") { Permissions.openAccessibilitySettings() }
+                }
+            }
+            Toggle(isOn: $settings.liveTranscriptRemembersVoices) {
+                SettingsRowTitle(.liveTranscriptSpeakers, "Remember voices")
+                Text(
+                    hasVoiceModel
+                        ? "Names a voice you named before when it speaks in a later transcript."
+                        : "Download the Voice Model first.")
+            }
+            .disabled(!hasVoiceModel)
+            SettingsRow(title: "Remembered voices") {
+                Button("Forget All…") { core.liveTranscriptCoordinator.forgetVoices() }
+            }
+        } header: {
+            SettingsSectionHeader(.liveTranscriptSpeakers)
+        } footer: {
+            Text(
+                "Both models run on this Mac. Echo removal steps aside while the Mac plays to "
+                    + "headphones. Remembered voices stay on this Mac and leave with Forget All."
+            )
+            .foregroundStyle(.secondary)
+        }
+        .task {
+            for await _ in NotificationCenter.default.notifications(
+                named: NSApplication.didBecomeActiveNotification)
+            {
+                accessibilityTrusted = Permissions.isAccessibilityTrusted()
+            }
+        }
     }
 }
 

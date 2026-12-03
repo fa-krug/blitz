@@ -568,6 +568,13 @@ final class AppSettings {
         }
     }
 
+    /// Keeps a print of each voice the user names; neither a backup nor settings.json carries it.
+    var liveTranscriptRemembersVoices: Bool {
+        didSet {
+            defaults.set(liveTranscriptRemembersVoices, forKey: Key.liveTranscriptRemembersVoices.rawValue)
+        }
+    }
+
     var calendarShowInLauncher: Bool {
         didSet {
             defaults.set(calendarShowInLauncher, forKey: Key.calendarShowInLauncher.rawValue)
@@ -908,6 +915,7 @@ final class AppSettings {
         liveTranscriptVocabulary =
             defaults.string(forKey: Key.liveTranscriptVocabulary.rawValue) ?? ""
         liveTranscriptKeepsRecording = defaults.bool(forKey: Key.liveTranscriptKeepsRecording.rawValue)
+        liveTranscriptRemembersVoices = defaults.bool(forKey: Key.liveTranscriptRemembersVoices.rawValue)
         calendarShowInLauncher =
             defaults.object(forKey: Key.calendarShowInLauncher.rawValue) == nil
             || defaults.bool(forKey: Key.calendarShowInLauncher.rawValue)

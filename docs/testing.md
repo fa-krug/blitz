@@ -949,12 +949,34 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
   raw and stops live cleanup for that recording; Clean Up retries and reports each failure
 - Closing while a cleanup pass runs cancels it and still asks about unsaved text; a Copy of either
   rendition counts as saved
+- With the Voice Model downloaded, a call with three remote voices keeps each its own Speaker label,
+  including two of the same gender, with fewer stray one-line speakers than without it; a speaker
+  who only says "yes" now and then does not become a voice of their own
+- With the Echo Model downloaded, on a MacBook's own speakers at high volume, no far-side words
+  appear under You, and the user's own words still do while the far side talks
+- Plugging in or connecting headphones mid-call: within a second or two the user's lines stop being
+  dropped as echoes when they repeat the far side, and nothing is lost or doubled at the switch;
+  unplugging brings echo handling back
+- In a one-to-one call with a calendar invitation, the other side is named after the invitee as soon
+  as they speak; in a three-person invitation, no voice is named by elimination until only one is
+  left unnamed
+- With Accessibility granted and the participant list open in Zoom, Teams and Meet (Chrome) in turn,
+  the names are picked up within about 20 s of the list settling, and the user's own row is left
+  out; with the list closed or Accessibility off, nothing is read
+- With AI cleanup on, a speaker who says "Hi, it's Ana" gets "Maybe Ana?" beside their label;
+  **Use "Ana"** renames them everywhere, **Not Them** removes the hint for good
+- With Remember voices on, naming a speaker and closing the transcript, then a new call with that
+  person, names them on their own; Forget All… asks, and the next call does not. A suggestion
+  never accepted is never remembered. Export and import onto a clean profile: Remember voices
+  comes back off and no voices come with it
 
 ### Speech models
 
 - In Settings › Dictation and › Live Transcript, choosing a Parakeet or Qwen model shows its size and
   Download; the download shows bytes and a bar, Cancel leaves nothing behind, and a finished one says
   Installed with Remove, which asks first. Choosing another model while one downloads keeps it going
+- Live Transcript's Speakers & Echo section downloads and removes the Voice Model and the Echo Model;
+  neither appears in either Speech model picker
 - Each of the four models transcribes a short and a long dictation; Activity Monitor shows one
   `SpeechModelHelper` per model in use, gone a minute after the last request
 - Dictation on one model and Live Transcript on another run side by side, each on its own helper

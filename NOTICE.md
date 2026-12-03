@@ -263,6 +263,50 @@ UniMocha. Qwen's tokenizer resources come from Qwen/Qwen3-ASR-0.6B. The Apache 2
    limitations under the License.
 ```
 
+## Live Transcript's voice and echo models — the downloadable Voice Model and Echo Model
+
+Neither model is bundled; both are optional downloads in Settings › Live Transcript, run in the
+speech-model helper. They are modified Core ML conversions by Fluid Inference.
+
+- **Voice Model** — `pyannote_segmentation.mlmodelc` and `wespeaker_v2.mlmodelc` from
+  https://huggingface.co/FluidInference/speaker-diarization-coreml (revision
+  `7eab74f3463c736418d0eb10296261ae581146c9`). The segmentation model is a conversion of
+  https://huggingface.co/pyannote/segmentation-3.0, Copyright (c) 2023 CNRS, under the MIT licence
+  reproduced below. The embedding model is a conversion of WeSpeaker's VoxCeleb ResNet34-LM as
+  published at https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM, by WeSpeaker and
+  pyannote, under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); Fluid Inference fused its
+  filterbank frontend into the model and palettized its weights to 8 bits.
+- **Echo Model** — `localvqe-v1.3-4.8M-256ms.mlmodelc` from
+  https://huggingface.co/FluidInference/localvqe-coreml (revision
+  `4205430781c240397073d6f7bf676fb4c732fc12`), a streaming export of LocalVQE
+  (https://github.com/localai-org/LocalVQE, weights https://huggingface.co/LocalAI-io/LocalVQE), a
+  derivative of DeepVQE (Indenbom et al., Interspeech 2023), under the Apache 2.0 licence reproduced
+  above.
+
+```
+MIT License
+
+Copyright (c) 2023 CNRS
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Brand marks — `Blitz/Assets.xcassets/AIBrand*.imageset`
 
 Sixteen monochrome template SVGs, ~300 B–2 KB each, drawn beside a model's name in the model

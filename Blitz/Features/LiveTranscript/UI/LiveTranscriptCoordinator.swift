@@ -15,6 +15,8 @@ final class LiveTranscriptCoordinator {
     private let settings: AppSettings
     private let appIndex: AppIndex
     private let speechModels: SpeechModelManager
+    private let calendar: CalendarStore
+    private let voiceProfiles: VoiceProfileStore
     /// Dialogs and the HUD, so both stay owned by `AppCore`.
     private unowned let core: AppCore
     @ObservationIgnored private lazy var window = LiveTranscriptWindowController(coordinator: self)
@@ -69,11 +71,24 @@ final class LiveTranscriptCoordinator {
     @ObservationIgnored private var lastHeard: [TranscriptSource: Duration] = [:]
     /// Lines a reply left out once; left out again, they keep their raw text.
     @ObservationIgnored private var retriedIDs: Set<UUID> = []
+    /// The invitation of the meeting underway as recording began.
+    @ObservationIgnored private var invited: MeetingParticipants?
+    /// The call app's participant list, once it has held still long enough to trust.
+    @ObservationIgnored private var roster: MeetingParticipants?
+    /// How each of the call's voices sounds, from the voice model; kept until the session goes.
+    @ObservationIgnored private var voices: [Int: VoiceEmbedding.Centroid] = [:]
+    /// Watches the output route and the call's participant list while recording.
+    @ObservationIgnored private var watchers: [Task<Void, Never>] = []
 
-    init(settings: AppSettings, appIndex: AppIndex, speechModels: SpeechModelManager, core: AppCore) {
+    init(
+        settings: AppSettings, appIndex: AppIndex, speechModels: SpeechModelManager,
+        calendar: CalendarStore, voiceProfiles: VoiceProfileStore, core: AppCore
+    ) {
         self.settings = settings
         self.appIndex = appIndex
         self.speechModels = speechModels
+        self.calendar = calendar
+        self.voiceProfiles = voiceProfiles
         self.core = core
     }
 
@@ -201,9 +216,15 @@ final class LiveTranscriptCoordinator {
         }
         let you = makeTranscriber(for: engine, hint: languageHint)
         let system = makeTranscriber(for: engine, hint: languageHint)
-        let diarizer = SpeakerDiarizer()
+        let invitation = calendar.invitees(at: Date())
+        invited = MeetingParticipants.preferred(
+            calendar: invitation.map { MeetingParticipants(others: $0.others, source: .calendar) },
+            roster: nil)
+        let diarizer = SpeakerDiarizer(
+            maximumVoices: invited?.voiceLimit ?? SpeakerClusterer.voiceLimit,
+            voiceModel: speechModels.isInstalled(.voices) ? speechModels : nil)
         // On speakers the microphone hears the call too; the tap says exactly what was played.
-        let echoCancelling = EchoCancellingStream { [you] in you.append($0) }
+        let echoCancelling = EchoCancellingStream(removeEcho: echoRemover()) { [you] in you.append($0) }
         let recorder = settings.liveTranscriptKeepsRecording ? SessionRecorder() : nil
         let microphone = MicrophoneStream { [echoCancelling, recorder] in
             echoCancelling.appendNear($0)
@@ -223,6 +244,12 @@ final class LiveTranscriptCoordinator {
         diarizer.onMerge = { [weak self] from, into in
             guard let self, token == current else { return }
             transcript.relabel(participant: from, as: into)
+            voices[from] = nil
+        }
+        diarizer.onVoices = { [weak self] heard in
+            guard let self, token == current else { return }
+            voices = heard
+            nameVoices()
         }
         do {
             // Both models are ready before any audio flows, so neither source queues a backlog.
@@ -245,6 +272,10 @@ final class LiveTranscriptCoordinator {
                 read(system, from: .system, offset: systemOffset, token: current)
             ]
             phase = .recording
+            watchers = [
+                watchRoute(echoCancelling, token: current),
+                watchRoster(excluding: invitation?.me, token: current)
+            ]
             window.show()
             applyCleanupSettings()
         } catch {
@@ -346,6 +377,7 @@ final class LiveTranscriptCoordinator {
         let current = token
         let (you, system, microphone, systemAudio) = (you, system, microphone, systemAudio)
         let (diarizer, readers, echoCancelling, recorder) = (diarizer, readers, echoCancelling, recorder)
+        stopWatching()
         stopTask = Task { [weak self] in
             microphone?.stop()
             await systemAudio?.stop()
@@ -360,6 +392,7 @@ final class LiveTranscriptCoordinator {
             for reader in readers { await reader.value }
             guard let self, token == current else { return }
             transcript.dropVolatile()
+            nameVoices()
             if recorded { recording = recorder?.url }
             releaseSession()
             stopTask = nil
@@ -474,7 +507,8 @@ final class LiveTranscriptCoordinator {
         guard
             let request = TranscriptCleanupPrompt.request(
                 for: ids, in: transcript, context: budget.context,
-                vocabulary: TranscriptCleanupPrompt.vocabulary(from: settings.liveTranscriptVocabulary))
+                vocabulary: TranscriptCleanupPrompt.vocabulary(from: settings.liveTranscriptVocabulary),
+                participants: participants?.others ?? [])
         else { return false }
         let texts = Dictionary(
             transcript.segments.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
@@ -506,6 +540,7 @@ final class LiveTranscriptCoordinator {
             answered.formUnion(dismissed)
         }
         for merge in result.merges { transcript.mergeSpeakers(merge.speaker, into: merge.into) }
+        for name in result.names { transcript.suggest(name.name, for: name.speaker) }
         let lost = ids.filter { !answered.contains($0) }
         transcript.keepRaw(lost.filter(retriedIDs.contains))
         retriedIDs.formUnion(lost)
@@ -517,6 +552,113 @@ final class LiveTranscriptCoordinator {
             core.showMessage(error.localizedDescription, tone: .danger)
         }
         cleanupFailed = true
+    }
+
+    // MARK: - Who is speaking
+
+    private var participants: MeetingParticipants? {
+        MeetingParticipants.preferred(calendar: invited, roster: roster)
+    }
+
+    /// Present only once its model is downloaded; the helper process runs it.
+    private func echoRemover() -> EchoCancellingStream.RemoveEcho? {
+        guard speechModels.isInstalled(.echo) else { return nil }
+        let models = speechModels
+        return { microphone, speakers, resets in
+            try await models.removeEcho(microphone: microphone, speakers: speakers, resets: resets)
+        }
+    }
+
+    /// Run whenever the voices, the roster or the recording's end change who could be who.
+    private func nameVoices() {
+        let heard = transcript.speakers.compactMap { speaker -> Int? in
+            if case .participant(let id) = speaker { id } else { nil }
+        }
+        if settings.liveTranscriptRemembersVoices { voiceProfiles.load() }
+        let recognized =
+            settings.liveTranscriptRemembersVoices
+            ? VoiceRecognition.matches(voices: voices, profiles: voiceProfiles.profiles) : [:]
+        transcript.setAutomaticNames(
+            ParticipantNaming.names(voices: heard, recognized: recognized, participants: participants))
+    }
+
+    /// Headphones carry no echo to remove, and the text filter would only drop the user's words.
+    private func watchRoute(
+        _ echoCancelling: EchoCancellingStream, token current: UUID
+    ) -> Task<Void, Never> {
+        Task { [weak self] in
+            var last: Bool?
+            while !Task.isCancelled {
+                let headphones = OutputRouteReader.current()?.isHeadphones ?? false
+                if headphones != last {
+                    guard let self, token == current else { return }
+                    last = headphones
+                    echoCancelling.setHeadphones(headphones)
+                    transcript.filtersEcho = !headphones
+                }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+        }
+    }
+
+    /// A list that changes is still filling in or being scrolled; only a steady one names anyone.
+    private func watchRoster(excluding me: String?, token current: UUID) -> Task<Void, Never> {
+        let user = Set([NSFullUserName(), me].compactMap { $0?.lowercased() })
+        return Task { [weak self] in
+            var candidate: [String]?
+            var since = ContinuousClock.now
+            while !Task.isCancelled {
+                let apps = MeetingRosterReader.callApps()
+                var listed: [String]?
+                if !apps.isEmpty {
+                    listed = await Task.detached(priority: .utility) {
+                        MeetingRosterReader.others(in: apps, excluding: user)
+                    }.value
+                }
+                guard let self, token == current, !Task.isCancelled else { return }
+                if let listed, listed != candidate {
+                    candidate = listed
+                    since = .now
+                } else if let listed, since + ParticipantNaming.steadyRoster <= .now {
+                    roster = MeetingParticipants(others: listed, source: .roster)
+                }
+                nameVoices()
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            }
+        }
+    }
+
+    private func stopWatching() {
+        for watcher in watchers { watcher.cancel() }
+        watchers = []
+    }
+
+    /// Only names the user gave or accepted; a guess must never teach the next recording.
+    private func rememberVoices() {
+        guard settings.liveTranscriptRemembersVoices, !voices.isEmpty else { return }
+        var named: [String: VoiceEmbedding.Centroid] = [:]
+        for (speaker, name) in transcript.names {
+            guard case .participant(let id) = speaker, let centroid = voices[id] else { continue }
+            if named[name] == nil { named[name] = centroid } else { named[name]?.add(centroid) }
+        }
+        if !named.isEmpty { voiceProfiles.remember(named) }
+    }
+
+    func forgetVoices() {
+        guard !voiceProfiles.isEmpty else {
+            core.showMessage("No voices are remembered", tone: .neutral)
+            return
+        }
+        Task {
+            guard
+                await core.confirm(
+                    title: "Forget remembered voices?",
+                    message: "Live Transcript stops naming voices it learned in earlier transcripts.",
+                    symbol: "person.wave.2", confirmTitle: "Forget")
+            else { return }
+            voiceProfiles.forget()
+            core.showMessage("Voices forgotten")
+        }
     }
 
     // MARK: - Speakers
@@ -532,6 +674,15 @@ final class LiveTranscriptCoordinator {
     /// Everyone the block could be handed to, with what the transcript calls them.
     var speakerChoices: [(speaker: TranscriptSpeaker, label: String)] {
         transcript.speakers.map { ($0, transcript.label(of: $0)) }
+    }
+
+    /// AI's guess at who a voice is, shown beside its label until the user decides.
+    func suggestedName(for speaker: TranscriptSpeaker) -> String? {
+        transcript.suggestedNames[speaker]
+    }
+
+    func dismissSuggestion(for speaker: TranscriptSpeaker) {
+        transcript.dismissSuggestion(for: speaker)
     }
 
     func renameSpeaker(_ speaker: TranscriptSpeaker, to name: String) {
@@ -677,6 +828,7 @@ final class LiveTranscriptCoordinator {
         stopTask?.cancel()
         stopTask = nil
         for reader in readers { reader.cancel() }
+        stopWatching()
         microphone?.stop()
         you?.cancel()
         system?.cancel()
@@ -694,6 +846,7 @@ final class LiveTranscriptCoordinator {
 
     private func resetSession() {
         cancelCleanup()
+        rememberVoices()
         transcript = LiveTranscript()
         keptText = nil
         startedAt = nil
@@ -706,6 +859,9 @@ final class LiveTranscriptCoordinator {
         keepsRecording = false
         recording = nil
         recordingSaved = false
+        invited = nil
+        roster = nil
+        voices = [:]
         SessionRecorder.removeAll()
     }
 
