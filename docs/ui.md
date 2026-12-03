@@ -177,7 +177,8 @@ Notes adds `noteWindow 520×420` (opening size on a first run only), `noteWindow
 
 The live transcript panel adds `liveTranscriptWindow 420×520` (opening size on a first run only) and
 `liveTranscriptWindowMinimum 400×240`, below which the centred status meets the traffic lights and
-the action capsule; everything else it draws with Notes' tokens.
+the action capsule, and `liveTranscriptScrollFade 32`, its list's edge ramp; everything else it draws
+with Notes' tokens.
 
 The AI Agent window adds `aiChatWindow 960×660` (opening size), `aiChatWindowMinimum 680×440`, a
 sidebar of `aiChatSidebarMinimum 240`–`aiChatSidebarMaximum 340`, `aiChatDetailMinimum 440`,
@@ -433,9 +434,10 @@ the `ScrollView`, **before `.thinScrollbar()`** (so the scrollbar overlay stays 
 - Only masks when the list is scrollable; the edge stop stays transparent so rubber-band bounces still dissolve. A list that fits gets no mask.
 - The mask spans the scroll view's **full** frame (`.ignoresSafeArea()`) — otherwise the bars' safe-area insets shift the gradient onto at-rest rows.
 
-**Only under a floating bar.** Its call sites are the palette's screens and the live transcript
-panel's list, whose title band floats over it the way the palette's header does; the bands above
-are measured against the palette's bars. A Settings list underlaps nothing, so it uses
+**Only under the palette's floating bars.** Its call sites are the palette's screens; the bands
+above are measured against those bars. The live transcript panel has a title band but no bottom
+bar, so its list draws its own mask: the same ghosting under the title, and a bottom ramp of
+`liveTranscriptScrollFade` only while the reader has scrolled back from the newest words. A Settings list underlaps nothing, so it uses
 `.overflowFade()` instead — and so does the Notes switcher, whose search row is a sibling in a
 `VStack`, not a floating bar.
 
