@@ -366,7 +366,10 @@ shows while the app sits inactive behind the panel. The status reads in `Typogra
 `textTertiary`.
 
 The transcript starts below the band through `contentMargins`, ignores the safe area and fades
-under it through `edgeDissolve()`. Each speaker's run is one block, `Spacing.xl` apart: the label
+under it through its own `TranscriptScrollFade`. The blocks are a `LazyVStack`, and each block takes
+its block, suggestion and in-flight pieces as values behind `.equatable()`, so a new line during a
+long call builds and redraws only the blocks it changed; the follow target sits outside the lazy
+stack. Each speaker's run is one block, `Spacing.xl` apart: the label
 in `sectionHeader` — `primaryAction` for You, `textSecondary` for System, and
 `transcriptParticipants` by participant number for each Speaker — beside its timestamp in
 `rowTrailing` `textTertiary`, then the text in `rowTitle` with `chatLine` spacing, settled words in

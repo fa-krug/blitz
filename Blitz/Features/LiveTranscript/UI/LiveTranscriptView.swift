@@ -215,14 +215,23 @@ private struct LiveTranscriptList: View {
     }
 
     var body: some View {
+        let suggestions = coordinator.transcript.suggestedNames
+        let cleaning = coordinator.cleaningIDs
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
-                    ForEach(coordinator.transcript.blocks(coordinator.rendition)) { block in
-                        TranscriptBlockView(
-                            block: block, cleaningIDs: coordinator.cleaningIDs,
-                            isEditing: coordinator.editingBlockID == block.id)
+                    LazyVStack(alignment: .leading, spacing: Theme.Spacing.xl) {
+                        ForEach(coordinator.transcript.blocks(coordinator.rendition)) { block in
+                            TranscriptBlockView(
+                                block: block, suggestion: suggestions[block.speaker],
+                                cleaningIDs: cleaning.isEmpty
+                                    ? [] : Set(block.pieces.map(\.id).filter(cleaning.contains)),
+                                isEditing: coordinator.editingBlockID == block.id
+                            )
+                            .equatable()
+                        }
                     }
+                    // Outside the lazy stack, so following the tail never aims at an unbuilt row.
                     Color.clear
                         .frame(height: Theme.Spacing.xxs)
                         .id(Self.tail)
@@ -254,7 +263,7 @@ private struct LiveTranscriptList: View {
                     followsTail = false
                 }
             }
-            .onChange(of: coordinator.transcript) { follow(proxy) }
+            .onChange(of: coordinator.transcriptRevision) { follow(proxy) }
         }
     }
 
@@ -318,11 +327,19 @@ private struct TranscriptScrollFade: ViewModifier {
     }
 }
 
-private struct TranscriptBlockView: View {
+/// Takes values, not the transcript, so a new line redraws only the blocks it changed.
+private struct TranscriptBlockView: View, @MainActor Equatable {
     let block: LiveTranscript.Block
+    let suggestion: String?
+    /// This block's pieces the model is reading now.
     let cleaningIDs: Set<UUID>
     let isEditing: Bool
     @Environment(LiveTranscriptCoordinator.self) private var coordinator
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.block == rhs.block && lhs.suggestion == rhs.suggestion
+            && lhs.cleaningIDs == rhs.cleaningIDs && lhs.isEditing == rhs.isEditing
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
@@ -339,7 +356,7 @@ private struct TranscriptBlockView: View {
                 .pointerStyle(.link)
                 .disabled(!hasFinalText)
                 .accessibilityHint("Rename, reassign or remove this speaker")
-                if let suggestion = coordinator.suggestedName(for: block.speaker) {
+                if let suggestion {
                     Text("Maybe \(suggestion)?")
                         .font(Theme.Typography.rowTrailing)
                         .foregroundStyle(Theme.Colors.textTertiary)
@@ -348,7 +365,7 @@ private struct TranscriptBlockView: View {
                     .font(Theme.Typography.rowTrailing)
                     .monospacedDigit()
                     .foregroundStyle(Theme.Colors.textTertiary)
-                if block.pieces.contains(where: { cleaningIDs.contains($0.id) }) {
+                if !cleaningIDs.isEmpty {
                     Spinner()
                         .font(Theme.Typography.rowTrailing)
                         .foregroundStyle(Theme.Colors.progress)
