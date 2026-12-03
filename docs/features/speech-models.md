@@ -101,8 +101,11 @@ Transcript attributes a Qwen passage to one voice as a whole.
 FluidAudio's streaming diarizer runs. `VoiceSegmenter` takes up to ten seconds of 16 kHz audio,
 looping a shorter stretch to fill the model's fixed 160,000 samples, and reads the segmentation's 589
 frames of seven powerset classes — nobody, one of three voices, or two at once. A voice's **clean**
-frames are those where it speaks alone; with ten or more, its waveform and mask go to the embedding
-model in slot 0 and its 256-number embedding comes back normalised, else none does. Both prefer the
+frames are those where it speaks alone; with ten or more, the audio of just those frames, end to
+end and looped to ten seconds, goes to the embedding model in slot 0, fully masked, and its
+256-number embedding comes back normalised, else none does. The rest of the window stays out because
+the embedding normalises its features over all it is given, and a call's digital silence between
+turns would skew that until the speaker sounds like no one heard so far. Both prefer the
 Neural Engine. The reply is up to three voices, each its clean frames and embedding; what is done
 with them is Live Transcript's ([live-transcript.md](live-transcript.md#participants)).
 
