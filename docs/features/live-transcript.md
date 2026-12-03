@@ -429,10 +429,13 @@ up to three voices, each with the frames it speaks alone in and an embedding of 
   at least — a tenth of a second — or none. A window decides cells from its second second on, the
   first window from its start, so every cell is decided again by each of the four windows that see
   it, the latest with the most context.
+- **Heard.** A voice's speech is the clean frames assigned to it in the part of each window no
+  earlier window reached, so the four windows that see a second count it once. Its model, which
+  each of them may teach, is not a measure of how long it spoke.
 - **Merging.** Two voices whose models come within 0.6 merge at once, the younger into the older, and
-  a voice under six seconds a minute after it opened folds into its nearest.
+  a voice heard under six seconds a minute after it opened folds into its nearest.
 - **At Stop**, every voice is compared once more on all it said, with pyannote's offline threshold:
-  any two within 0.7045 merge, and every voice under six seconds folds. This is a merge pass over
+  any two within 0.7045 merge, and every voice heard under six seconds folds. This is a merge pass over
   the voices kept, not a second diarization of the audio.
 
 A window that fails is skipped, since the next three see the same audio again; a system final waits
@@ -472,7 +475,7 @@ Either one lists **Participants** for the AI cleanup too ([AI cleanup](#ai-clean
 With **Remember voices** on (it needs the Voice Model), as a session is let go —
 closing, starting anew, turning the feature off, quitting — each speaker the user named is
 remembered by the voice model's embedding of everything it said: a `VoiceProfile` of the name, the
-unit embedding and the seconds heard, in `voice-profiles.json`. A name already remembered, in any
+unit embedding and the seconds heard, each counted once, in `voice-profiles.json`. A name already remembered, in any
 case, moves 30% toward the new recording. Under four seconds is never remembered, and the 200 most
 recent profiles are kept.
 
@@ -486,7 +489,11 @@ A **system final** waits — up to 3 s, in case the audio stopped — until the 
 end are settled, then `parts(of:text:start:end:offset:)` gives each word the voice of the nearest
 window centre within 1 s of its middle. A word with none takes its neighbour's, consecutive words of
 one voice form a turn, and a turn under 1.2 s folds into its longer neighbour, so window blur at a
-change of speaker never makes a one-word turn. A result with no word times takes the voice at its
+change of speaker never makes a one-word turn. A change that falls mid-sentence — the turn before
+it ends without `.`, `?`, `!` or `…` — moves to the nearest sentence end at most 1 s away, before
+and again after the folding, since the recogniser punctuates where a voice changes; that keeps a
+final cut mid-sentence from handing its first words, "…abgeglichen wird.", to the next speaker. A
+result with no word times takes the voice at its
 middle. A result no window reaches — a "Yeah" too brief to carry a voice — takes the voice nearest
 it in time, since it is still someone on the call; with no voice yet, the words are **System**. A **volatile** takes the latest voice, so
 words in progress sit under the speaker already talking. A merge relabels the transcript at once.
@@ -689,7 +696,8 @@ replies placed without opening a voice, and folding minor voices while running a
 echo canceller's delay, its 30 dB on a learned echo, a tap placed early on the clock, a voice passing
 unchanged with nothing played, a talker kept over the echo, a distorting speaker's leftover muted
 through its pauses, and the microphone going on without a tap, the chunker's hum gate, the
-timeline's settling, merging and splitting of a final, a reply beyond every window taking the
+timeline's settling, merging and splitting of a final, a change of voice mid-sentence moved to the
+sentence's end either way, a reply beyond every window taking the
 nearest voice, both exports and the file name in two time
 zones, cleanups and both renditions, renaming, merging by name and the merged voice's later lines,
 a block renamed or handed over, a moved line un-cleaning its run, removal's guesses, refusal and
@@ -704,8 +712,8 @@ mode, both budgets' replies fitting their requests, the prompt's context and rep
 cuts, a monologue's contiguous finals and dropped audio, the preview cadence and its absence for
 Qwen and before a cut, a reply moved onto the source clock, headphone routes by transport and name,
 the microphone switching between the echo path and raw without repeating or losing a sample, the
-voice tracker's first window, kept voices, its trusted cells, silence, the cap, a minor voice folding
-and the merge at Stop, the centroid's cap, remembered voices' matching, margin, one-to-one rule and
+voice tracker's first window, kept voices, its trusted cells, silence, the cap, a minor voice folding,
+speech four windows see counted once, and the merge at Stop, the centroid's cap, remembered voices' matching, margin, one-to-one rule and
 update, participants' de-duplication, preference and cap, naming by elimination, Zoom's, Meet's and
 Teams' lists and which pages are read, automatic names under the user's, suggestions offered,
 dismissed, settled and carried through a merge, the echo filter off on headphones, the Participants

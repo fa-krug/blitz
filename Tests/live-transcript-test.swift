@@ -975,6 +975,26 @@ struct LiveTranscriptTest {
             end: .seconds(6), offset: .zero)
         check("a blip shorter than a turn folds into its neighbours", steady.count == 1)
 
+        // Windows 0–1 are voice 0, 2–8 voice 1: the change falls at 1.5 s, inside "wird.".
+        let late = timeline((0...8).map { .assigned(window: $0, speaker: $0 < 2 ? 0 : 1) })
+        let tail = late.parts(
+            of: words([
+                (" das", 400), (" abgeglichen", 800), (" wird.", 1_400), (" Also", 1_900),
+                (" wir", 2_400), (" haben", 2_900), (" ja", 3_400), (" auch", 3_900)
+            ]), text: "", start: .milliseconds(400), end: .milliseconds(4_300), offset: .zero)
+        check(
+            "a change of voice mid-sentence moves to the sentence's end",
+            tail.map(\.speaker) == [.participant(0), .participant(1)]
+                && tail.map(\.text) == [" das abgeglichen wird.", " Also wir haben ja auch"])
+        let early = speakers.parts(
+            of: words([
+                ("Shall", 400), (" we", 900), (" start.", 1_400), (" Yes", 1_900), (" let's", 2_800),
+                (" go", 3_300), (" now", 3_800), (" together", 4_300)
+            ]), text: "", start: .milliseconds(400), end: .milliseconds(4_700), offset: .zero)
+        check(
+            "a sentence begun before the change belongs to the voice after it",
+            early.map(\.text) == ["Shall we start.", " Yes let's go now together"])
+
         let none = SpeakerTimeline().parts(
             of: words([("hi", 0)]), text: "hi", start: .zero, end: .seconds(1), offset: .zero)
         check("with no voices the words stay System", none.map(\.speaker) == [.system])
@@ -1555,6 +1575,21 @@ struct LiveTranscriptTest {
         check(
             "a voice that barely spoke in its first minute folds into the nearest",
             folded.contains(.merged(from: 1, into: 0)) && minor.voices.count == 1)
+
+        var overheard = VoiceTracker()
+        _ = overheard.add(window(at: 0, [(anna, 0...9.9)]))
+        _ = overheard.add(window(at: 2.5, [(anna, 0...6), (ben, 6.5...9.9)]))
+        _ = overheard.add(window(at: 5, [(anna, 0...3.9), (ben, 4...7.4)]))
+        _ = overheard.add(window(at: 7.5, [(ben, 1.5...4.9), (anna, 5.5...9.9)]))
+        let heard = overheard.centroids[1]?.seconds ?? 0
+        check("speech seen by several windows is counted once", heard > 2.3 && heard < 2.5)
+        var foldedOnce: [SpeakerClusterer.Event] = []
+        for step in 4...30 {
+            foldedOnce += overheard.add(window(at: Double(step) * 2.5, [(anna, 0...9.9)]))
+        }
+        check(
+            "so a voice every window relearns still folds when it said little",
+            foldedOnce.contains(.merged(from: 1, into: 0)))
 
         var twice = VoiceTracker()
         _ = twice.add(window(at: 0, [(anna, 0...9.9)]))

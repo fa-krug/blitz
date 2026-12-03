@@ -101,6 +101,8 @@ struct VoiceTracker {
     struct Voice: Sendable {
         var centroid: VoiceEmbedding.Centroid
         let opened: Duration
+        /// Seconds it spoke alone, each counted once though four windows see it.
+        var heard: Float = 0
     }
 
     let maximumVoices: Int
@@ -114,8 +116,10 @@ struct VoiceTracker {
 
     /// A later window that sees a cell with more context decides it again; its first second waits.
     mutating func add(_ analysis: VoiceAnalysis) -> [SpeakerClusterer.Event] {
+        let counted = latest
         latest = max(latest, analysis.start + analysis.length)
         let speakers = assign(analysis)
+        count(analysis, speakers: speakers, after: counted)
         var events = cells(of: analysis, speakers: speakers)
         events += mergeAlike(below: Self.mergeLive)
         events += foldMinor(at: latest)
@@ -127,8 +131,10 @@ struct VoiceTracker {
         mergeAlike(below: Self.sameVoice) + foldMinor(at: nil)
     }
 
-    /// Voices with how much was heard of each, for matching against remembered voices.
-    var centroids: [Int: VoiceEmbedding.Centroid] { voices.mapValues(\.centroid) }
+    /// How each voice sounds, weighted by how long it spoke, for matching remembered voices.
+    var centroids: [Int: VoiceEmbedding.Centroid] {
+        voices.mapValues { VoiceEmbedding.Centroid($0.centroid.direction, seconds: $0.heard) }
+    }
 
     private struct Match {
         let local: Int
@@ -176,6 +182,19 @@ struct VoiceTracker {
             }
         }
         return assigned
+    }
+
+    /// Only the audio no earlier window reached, so a voice's speech is not counted four times.
+    private mutating func count(_ analysis: VoiceAnalysis, speakers: [Int: Int], after counted: Duration) {
+        let end = analysis.start + analysis.length
+        for (local, voice) in analysis.voices.enumerated() {
+            guard let speaker = speakers[local] else { continue }
+            let fresh = voice.frames.indices.filter { frame in
+                let center = analysis.frameCenter(frame)
+                return voice.frames[frame] && center >= counted && center < end
+            }
+            voices[speaker]?.heard += Self.seconds(fresh.count)
+        }
     }
 
     private func cells(of analysis: VoiceAnalysis, speakers: [Int: Int]) -> [SpeakerClusterer.Event] {
@@ -227,6 +246,7 @@ struct VoiceTracker {
         if let folded = voices.removeValue(forKey: younger) {
             voices[older]?.centroid.add(folded.centroid)
             voices[older]?.centroid.cap(at: Self.memory)
+            voices[older]?.heard += folded.heard
         }
         return .merged(from: younger, into: older)
     }
@@ -259,7 +279,7 @@ struct VoiceTracker {
     private mutating func foldMinor(at now: Duration?) -> [SpeakerClusterer.Event] {
         let minor = voices.filter { _, voice in
             let isOld = now.map { $0 - voice.opened >= Self.minorAge } ?? true
-            return isOld && voice.centroid.seconds < Self.minorSeconds
+            return isOld && voice.heard < Self.minorSeconds
         }
         var events: [SpeakerClusterer.Event] = []
         for id in minor.keys.sorted() {

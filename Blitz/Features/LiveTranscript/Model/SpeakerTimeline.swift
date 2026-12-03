@@ -14,6 +14,8 @@ struct SpeakerTimeline: Sendable {
     static let reach: Duration = .seconds(1)
     /// A shorter stretch of one voice between others is the window blur at a turn, not a turn.
     static let shortestTurn: Duration = .milliseconds(1_200)
+    /// A change of voice mid-sentence moves to a sentence's end at most this far away.
+    static let sentenceReach: Duration = .seconds(1)
 
     private var speakers: [Int: Int] = [:]
     private var settled: Set<Int> = []
@@ -87,7 +89,9 @@ struct SpeakerTimeline: Sendable {
         if turns.count == 1, turns[0].speaker == nil {
             turns[0].speaker = nearestSpeaker(to: (start + end) / 2)
         }
+        Self.alignToSentences(&turns)
         Self.absorbShortTurns(&turns)
+        Self.alignToSentences(&turns)
         return turns.map { turn in
             LiveTranscript.Part(
                 speaker: turn.speaker.map(TranscriptSpeaker.participant) ?? .system,
@@ -147,5 +151,31 @@ struct SpeakerTimeline: Sendable {
                 turns[shortest - 1].words += turns.remove(at: shortest).words
             }
         }
+    }
+
+    /// A recogniser punctuates where the voice changes, so a change mid-sentence is window blur.
+    private static func alignToSentences(_ turns: inout [Turn]) {
+        for index in turns.indices.dropLast() {
+            let (before, after) = (turns[index].words, turns[index + 1].words)
+            guard let last = before.last, !endsSentence(last), let first = after.first else { continue }
+            let forward = after.dropLast().firstIndex(where: endsSentence)
+                .map { (count: $0 + 1, span: after[$0].end - first.start) }
+            let backward = before.lastIndex(where: endsSentence)
+                .map { (count: before.count - $0 - 1, span: last.end - before[$0 + 1].start) }
+            switch (forward, backward) {
+            case (let forward?, _) where forward.span <= sentenceReach
+                && forward.span <= backward.map({ $0.span }) ?? forward.span:
+                turns[index].words += after.prefix(forward.count)
+                turns[index + 1].words.removeFirst(forward.count)
+            case (_, let backward?) where backward.span <= sentenceReach:
+                turns[index + 1].words.insert(contentsOf: before.suffix(backward.count), at: 0)
+                turns[index].words.removeLast(backward.count)
+            default: continue
+            }
+        }
+    }
+
+    private static func endsSentence(_ word: TranscriptWord) -> Bool {
+        word.text.trimmingCharacters(in: .whitespaces).last.map { ".?!…".contains($0) } ?? false
     }
 }
