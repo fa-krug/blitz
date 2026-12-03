@@ -83,8 +83,10 @@ struct VoiceTracker {
     static let sameVoice: Float = 0.7045
     /// Only a window this close teaches a voice, so a stranger's moment never drags it away.
     static let learning: Float = 0.5
-    /// Two voices whose whole models come this close were one voice heard twice.
-    static let mergeLive: Float = 0.6
+    /// And only one this much nearer it than any other: a blend of two people teaches neither.
+    static let learningMargin: Float = 0.2
+    /// Voices this close were one heard twice; two people through a call's codec sat 0.45 apart.
+    static let merging: Float = 0.35
     /// Speech shorter than this is too little to tell a voice by.
     static let matchSeconds: Float = 0.4
     static let learnSeconds: Float = 2
@@ -121,14 +123,14 @@ struct VoiceTracker {
         let speakers = assign(analysis)
         count(analysis, speakers: speakers, after: counted)
         var events = cells(of: analysis, speakers: speakers)
-        events += mergeAlike(below: Self.mergeLive)
+        events += mergeAlike()
         events += foldMinor(at: latest)
         return events
     }
 
-    /// At the end, every voice is compared on all it said, with pyannote's own offline threshold.
+    /// At the end every voice that said little folds, however recently it opened.
     mutating func finish() -> [SpeakerClusterer.Event] {
-        mergeAlike(below: Self.sameVoice) + foldMinor(at: nil)
+        mergeAlike() + foldMinor(at: nil)
     }
 
     /// How each voice sounds, weighted by how long it spoke, for matching remembered voices.
@@ -170,7 +172,13 @@ struct VoiceTracker {
         for (local, embedding, seconds) in usable {
             if let voice = assigned[local] {
                 let distance = VoiceEmbedding.distance(embedding, voices[voice]?.centroid.direction ?? [])
-                if seconds >= Self.learnSeconds, distance < Self.learning { learn(embedding, seconds, voice) }
+                let rival = voices.filter { $0.key != voice }
+                    .map { VoiceEmbedding.distance(embedding, $0.value.centroid.direction) }.min() ?? 2
+                if seconds >= Self.learnSeconds, distance < Self.learning,
+                    rival - distance >= Self.learningMargin
+                {
+                    learn(embedding, seconds, voice)
+                }
             } else if seconds >= Self.openSeconds {
                 if voices.count < maximumVoices {
                     assigned[local] = open(embedding, seconds: seconds, at: analysis.start)
@@ -251,9 +259,9 @@ struct VoiceTracker {
         return .merged(from: younger, into: older)
     }
 
-    private mutating func mergeAlike(below threshold: Float) -> [SpeakerClusterer.Event] {
+    private mutating func mergeAlike() -> [SpeakerClusterer.Event] {
         var events: [SpeakerClusterer.Event] = []
-        while let (older, younger) = closestPair(below: threshold) {
+        while let (older, younger) = closestPair(below: Self.merging) {
             events.append(fold(younger, into: older))
         }
         return events

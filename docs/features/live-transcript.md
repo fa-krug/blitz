@@ -423,8 +423,10 @@ up to three voices, each with the frames it speaks alone in and an embedding of 
 - **Assigning.** A window's voices with at least 0.4 s of clean speech are matched one-to-one with
   the voices so far by cosine distance, closest pairs first, below pyannote 3.1's own threshold of
   0.7045. A match within 0.5 with two seconds of speech teaches that voice, whose model is about a
-  minute of its latest speech. A voice matching none opens a new one with two seconds of its own;
-  past the cap it takes the nearest instead.
+  minute of its latest speech, but only when it is at least 0.2 nearer than any other voice: when
+  the segmentation hears two people as one, their blend sits between both and would drag them
+  together. A voice matching none opens a new one with two seconds of its own; past the cap it
+  takes the nearest instead.
 - **Cells.** Each half-second cell of the window gets the voice with the most clean frames there, six
   at least — a tenth of a second — or none. A window decides cells from its second second on, the
   first window from its start, so every cell is decided again by each of the four windows that see
@@ -432,11 +434,12 @@ up to three voices, each with the frames it speaks alone in and an embedding of 
 - **Heard.** A voice's speech is the clean frames assigned to it in the part of each window no
   earlier window reached, so the four windows that see a second count it once. Its model, which
   each of them may teach, is not a measure of how long it spoke.
-- **Merging.** Two voices whose models come within 0.6 merge at once, the younger into the older, and
-  a voice heard under six seconds a minute after it opened folds into its nearest.
-- **At Stop**, every voice is compared once more on all it said, with pyannote's offline threshold:
-  any two within 0.7045 merge, and every voice heard under six seconds folds. This is a merge pass over
-  the voices kept, not a second diarization of the audio.
+- **Merging.** Two voices whose models come within 0.35 merge at once, the younger into the older, and
+  a voice heard under six seconds a minute after it opened folds into its nearest. Through a call's
+  codec two different people's models came 0.45 to 0.5 apart — pyannote's own 0.7045 would make
+  them one — so the threshold sits well under that.
+- **At Stop**, every voice heard under six seconds folds, however recently it opened. This is a
+  pass over the voices kept, not a second diarization of the audio.
 
 A window that fails is skipped, since the next three see the same audio again; a system final waits
 up to 5 s for its cells instead of 3. The voices' models also go to the coordinator for

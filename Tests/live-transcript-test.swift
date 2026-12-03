@@ -1593,13 +1593,28 @@ struct LiveTranscriptTest {
 
         var twice = VoiceTracker()
         _ = twice.add(window(at: 0, [(anna, 0...9.9)]))
-        let close = unit([0.33, 0.944, 0, 0])
-        _ = twice.add(window(at: 2.5, [(anna, 0...3), (close, 3.5...9.9)]))
-        let opened = twice.voices.count
-        let end = twice.finish()
+        let close = unit([0.85, 0.527, 0, 0])
+        let merged = twice.add(window(at: 2.5, [(anna, 0...3), (close, 3.5...9.9)]))
         check(
-            "at Stop, voices closer than pyannote's threshold are one",
-            opened == 2 && end.contains(.merged(from: 1, into: 0)) && twice.voices.count == 1)
+            "a voice opened beside one it sounds like is that voice heard twice",
+            merged.contains(.merged(from: 1, into: 0)) && twice.voices.count == 1)
+
+        var pair = VoiceTracker()
+        _ = pair.add(window(at: 0, [(anna, 0...9.9)]))
+        let colleague = unit([0.55, 0.835, 0, 0])
+        _ = pair.add(window(at: 2.5, [(anna, 0...3), (colleague, 3.5...9.9)]))
+        _ = pair.add(window(at: 5, [(colleague, 0...9.9)]))
+        _ = pair.add(window(at: 7.5, [(colleague, 0...9.9)]))
+        let blend = unit([1.55, 0.835, 0, 0])
+        let before = pair.voices.mapValues(\.centroid)
+        _ = pair.add(window(at: 10, [(blend, 0...9.9)]))
+        check(
+            "a window that sounds like both voices teaches neither",
+            pair.voices.mapValues(\.centroid) == before)
+        let end = pair.finish()
+        check(
+            "two people a call's codec brings 0.45 apart stay two, at Stop too",
+            end.isEmpty && pair.voices.count == 2)
 
         var centroid = VoiceEmbedding.Centroid(anna, seconds: 50)
         centroid.add(ben, seconds: 50)
