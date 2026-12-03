@@ -545,8 +545,9 @@ over a hidden title bar: a drag region, the centred status (a pulsing dot while 
 the clock, and the language under them) and a frosted capsule of Stop, Clean Up and the
 Cleaned/Original switch, Copy, Save, Ask AI and Save Recording, with Blitz's own tooltips. Clean Up and Ask AI show only while AI is on
 and turns into a spinner while the worker is busy; the switch shows once anything is cleaned or left out, AI on
-or not, since Copy and Save follow it. The transcript scrolls under that band through
-`edgeDissolve()`. Each block shows its speaker and start; volatile words, and a chunk the model is
+or not, since Copy and Save follow it. The transcript scrolls under that band through its own
+mask, not `edgeDissolve()`: text ghosts under the title band, and the bottom fades only while the
+reader has scrolled back, so the words being recognised are never dimmed by an edge. Each block shows its speaker and start; volatile words, and a chunk the model is
 reading, are dimmed until they settle, and that chunk's block has a spinner beside its label. The list follows new words until the
 reader scrolls up, and follows again once they are back at the end. See
 [ui.md](../ui.md#live-transcript-panel).

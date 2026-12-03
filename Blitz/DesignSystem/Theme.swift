@@ -95,6 +95,8 @@ enum Theme {
         static let liveTranscriptWindow = CGSize(width: 420, height: 520)
         /// Narrower and the centred status runs into the traffic lights and the action capsule.
         static let liveTranscriptWindowMinimum = CGSize(width: 400, height: 240)
+        /// The ramp past the title band, and the bottom one shown only while the reader scrolls back.
+        static let liveTranscriptScrollFade: CGFloat = 32
         /// Fraction of visible height above the palette's top edge; it grows downward.
         static let paletteTopMarginFraction: CGFloat = 0.18
         /// The search row; padded alike above and below, it is the compact bar's whole height.

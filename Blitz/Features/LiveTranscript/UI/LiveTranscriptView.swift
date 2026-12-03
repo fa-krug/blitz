@@ -235,7 +235,7 @@ private struct LiveTranscriptList: View {
             // The title bar floats over the list, so the first block starts below it.
             .contentMargins(.top, Theme.Size.noteTitlebar, for: .scrollContent)
             .ignoresSafeArea()
-            .edgeDissolve()
+            .modifier(TranscriptScrollFade(followsTail: followsTail))
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .onScrollGeometryChange(for: ScrollMark.self) { geometry in
                 ScrollMark(
@@ -261,6 +261,60 @@ private struct LiveTranscriptList: View {
     private func follow(_ proxy: ScrollViewProxy) {
         guard followsTail else { return }
         proxy.scrollTo(Self.tail, anchor: .bottom)
+    }
+}
+
+/// Not `edgeDissolve`: its bottom band waits for a palette bar this panel lacks, and hid live words.
+private struct TranscriptScrollFade: ViewModifier {
+    let followsTail: Bool
+
+    /// Text hidden past each edge, 0 while the list rests against it.
+    @State private var hidden = Hidden()
+
+    private struct Hidden: Equatable {
+        var above: CGFloat = 0
+        var below: CGFloat = 0
+    }
+
+    private static let band = Theme.Size.liveTranscriptScrollFade
+    /// Text under the title band ghosts rather than vanishing, as it does under the palette's header.
+    private static let titleFloor: CGFloat = 0.15
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Hidden.self) { geometry in
+                Hidden(
+                    above: geometry.contentOffset.y + geometry.contentInsets.top,
+                    below: geometry.contentSize.height + geometry.contentInsets.bottom
+                        - geometry.containerSize.height - geometry.contentOffset.y)
+            } action: { _, new in
+                hidden = Hidden(above: max(0, new.above), below: max(0, new.below))
+            }
+            .mask(
+                GeometryReader { geometry in
+                    LinearGradient(
+                        stops: stops(height: geometry.size.height),
+                        startPoint: .top, endPoint: .bottom)
+                }
+                .ignoresSafeArea()
+            )
+    }
+
+    private func stops(height: CGFloat) -> [Gradient.Stop] {
+        let titleEnd = Theme.Size.noteTitlebar + Self.band
+        guard height > titleEnd + Self.band else { return [.init(color: .black, location: 0)] }
+        let top = min(hidden.above / Self.band, 1)
+        // A new line outgrows the view a frame before the list re-pins, so a follower never fades.
+        let bottom = followsTail ? 0 : min(hidden.below / Self.band, 1)
+        return [
+            .init(color: .black.opacity(1 - top), location: 0),
+            .init(
+                color: .black.opacity(1 - top * (1 - Self.titleFloor)),
+                location: Theme.Size.noteTitlebar / height),
+            .init(color: .black, location: titleEnd / height),
+            .init(color: .black, location: 1 - Self.band / height),
+            .init(color: .black.opacity(1 - bottom), location: 1)
+        ]
     }
 }
 
