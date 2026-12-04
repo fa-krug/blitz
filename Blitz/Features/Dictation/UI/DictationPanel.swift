@@ -7,11 +7,13 @@ import SwiftUI
 @Observable
 final class DictationDisplayState {
     enum Phase {
+        /// Shown at the press, dimmed until the microphone is live, so no first word is lost.
+        case opening
         case listening
         case transcribing
     }
 
-    var phase: Phase = .listening
+    var phase: Phase = .opening
     var levels = [Float](repeating: 0, count: DictationSpectrum.barCount)
 }
 
@@ -64,12 +66,17 @@ private struct DictationProcessingWave: View {
 private struct DictationPanelView: View {
     let state: DictationDisplayState
 
+    private static let openingOpacity = 0.35
+
     var body: some View {
         Group {
             switch state.phase {
-            case .listening:
+            case .opening, .listening:
                 DictationWaveform(levels: tapered(state.levels), processing: false)
-                    .accessibilityLabel("Dictation listening")
+                    .opacity(state.phase == .opening ? Self.openingOpacity : 1)
+                    .animation(.easeOut(duration: Theme.Duration.enter), value: state.phase)
+                    .accessibilityLabel(
+                        state.phase == .opening ? "Dictation starting" : "Dictation listening")
             case .transcribing:
                 DictationProcessingWave()
                     .accessibilityLabel("Transcribing dictation")
@@ -152,7 +159,7 @@ final class DictationPanelController {
             NSPoint(
                 x: frame.midX - size.width / 2,
                 y: frame.minY + frame.height * Self.heightFraction - size.height / 2))
-        state.phase = .listening
+        state.phase = .opening
         state.levels = [Float](repeating: 0, count: DictationSpectrum.barCount)
         panel.makeKeyAndOrderFront(nil)
     }

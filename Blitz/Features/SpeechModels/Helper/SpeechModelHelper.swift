@@ -56,7 +56,7 @@ enum SpeechModelHelper {
                 SpeechModelWire.Request.self, from: input, maximum: SpeechModelWire.maximumMessageBytes)
             {
                 try SpeechTensor.checkParent()
-                guard (1...SpeechModelWire.maximumSamples).contains(request.sampleCount),
+                guard request.job.sampleCounts.contains(request.sampleCount),
                     request.directory.isFileURL
                 else {
                     throw SpeechInferenceError.invalidAudio
@@ -80,6 +80,12 @@ enum SpeechModelHelper {
                 try PipeFraming.write(
                     SpeechModelWire.Response(id: request.id, status: .ready), to: output,
                     maximum: SpeechModelWire.maximumMessageBytes)
+                guard request.job != .load else {
+                    try PipeFraming.write(
+                        SpeechModelWire.Response(id: request.id, status: .result), to: output,
+                        maximum: SpeechModelWire.maximumMessageBytes)
+                    continue
+                }
                 try autoreleasepool {
                     let data = try PipeFraming.readExactly(
                         request.sampleCount * MemoryLayout<Float>.size, from: input)

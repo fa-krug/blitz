@@ -36,6 +36,8 @@ final class DictationCoordinator {
     @ObservationIgnored private var target: InjectionTarget?
     @ObservationIgnored private var locale: Locale?
     @ObservationIgnored private var engine = SpeechEngine.apple
+    /// The local model this session keeps loaded, so it is not released mid-recording.
+    @ObservationIgnored private var heldModel: SpeechModel?
     /// Only a language picked in Settings: a system default would steer a mixed-language speaker.
     @ObservationIgnored private var languageHint: String?
     @ObservationIgnored private var enableTask: Task<Void, Never>?
@@ -71,7 +73,7 @@ final class DictationCoordinator {
         self.settingsCoordinator = settingsCoordinator
         self.core = core
         self.audioDucker = audioDucker
-        panel.onAccept = { [weak self] in self?.accept() }
+        panel.onAccept = { [weak self] in self?.finish() }
         panel.onCancel = { [weak self] in self?.cancel() }
         capture.onLevels = { [weak self] levels in
             guard let self else { return }
@@ -272,6 +274,11 @@ final class DictationCoordinator {
             return
         }
         self.engine = engine
+        // Loads while the user speaks: a helper idle past a minute has quit and must reload.
+        if let model = engine.model {
+            heldModel = model
+            speechModels.beginUse(model)
+        }
         token = UUID()
         let current = token
         phase = .starting
@@ -284,30 +291,34 @@ final class DictationCoordinator {
         if pendingStartCue == nil { audioDucker.begin() }
         let choice = settings.dictationLanguage
         let microphone = settings.dictationMicrophone
+        panel.show()
         startTask = Task { [weak self] in
             guard let self else { return }
+            // Resolved while the microphone opens, since each costs a cold start hundreds of ms.
+            async let preparing = Self.prepare(choice: choice, engine: engine)
             do {
-                guard let locale = await Self.locale(choice: choice, engine: engine) else {
-                    throw DictationTranscriber.Failure.unsupportedLanguage
-                }
-                guard token == current else { return }
-                self.locale = locale
-                languageHint = choice.flatMap { QwenLanguage(localeIdentifier: $0)?.rawValue }
-                // Downloads while the user speaks, so the model is usually in place by the end.
-                if engine == .apple, await DictationTranscriber.status(of: locale) != .installed {
-                    _ = install(locale)
-                }
                 try await capture.start(microphoneID: microphone)
+                let (resolved, missingModel) = await preparing
+                guard let locale = resolved else { throw DictationTranscriber.Failure.unsupportedLanguage }
                 guard token == current, settings.dictationEnabled else {
                     _ = await capture.stop()
                     return
                 }
+                self.locale = locale
+                languageHint = choice.flatMap { QwenLanguage(localeIdentifier: $0)?.rawValue }
+                // Downloads while the user speaks, so the model is usually in place by the end.
+                if missingModel {
+                    _ = install(locale)
+                } else if engine == .apple {
+                    Task { await DictationTranscriber.warm(locale) }
+                }
                 phase = .listening
-                panel.show()
+                panel.state.phase = .listening
                 startLiveInsertion(token: current)
                 if finishWhenStarted { accept() }
             } catch {
                 guard token == current else { return }
+                _ = await capture.stop()
                 reset()
                 core.showMessage(error.localizedDescription, tone: .danger)
             }
@@ -485,8 +496,17 @@ final class DictationCoordinator {
 
     // MARK: - Engines
 
+    /// The session's locale, and whether Apple's model for it still has to be fetched.
+    nonisolated private static func prepare(
+        choice: String?, engine: SpeechEngine
+    ) async -> (Locale?, missingModel: Bool) {
+        guard let locale = await locale(choice: choice, engine: engine) else { return (nil, false) }
+        guard engine == .apple else { return (locale, false) }
+        return (locale, await DictationTranscriber.status(of: locale) != .installed)
+    }
+
     /// A local model needs no Apple asset, so a language Apple lacks still yields Qwen's hint.
-    private static func locale(choice: String?, engine: SpeechEngine) async -> Locale? {
+    nonisolated private static func locale(choice: String?, engine: SpeechEngine) async -> Locale? {
         if let locale = await DictationTranscriber.locale(choice: choice) { return locale }
         guard engine.model != nil else { return nil }
         return Locale(identifier: choice ?? Locale.preferredLanguages.first ?? "")
@@ -571,6 +591,10 @@ final class DictationCoordinator {
         field = nil
         panel.close()
         audioDucker.end()
+        if let heldModel {
+            speechModels.endUse(heldModel)
+            self.heldModel = nil
+        }
     }
 }
 
