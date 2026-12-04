@@ -164,6 +164,24 @@ final class SpeechModelManager {
         }
     }
 
+    /// Loads a model ahead of a recording's first request, and keeps it until `endUse`.
+    func beginUse(_ model: SpeechModel) {
+        guard isInstalled(model) else { return }
+        releaseTasks[model]?.cancel()
+        releaseTasks[model] = nil
+        pending[model, default: 0] += 1
+        guard !loadedModels.contains(model) else { return }
+        Task { [weak self] in
+            _ = try? await self?.submit([], model: model, language: nil, job: .load)
+        }
+    }
+
+    func endUse(_ model: SpeechModel) {
+        guard let count = pending[model], count > 0 else { return }
+        pending[model] = count - 1
+        if count == 1 { scheduleRelease(model) }
+    }
+
     func release(_ model: SpeechModel) async {
         releaseTasks[model]?.cancel()
         releaseTasks[model] = nil

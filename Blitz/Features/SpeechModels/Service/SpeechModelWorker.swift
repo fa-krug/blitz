@@ -39,8 +39,7 @@ final class SpeechModelWorker: Sendable {
         onReady: @escaping @MainActor @Sendable () -> Void
     ) async throws -> SpeechModelWire.Response {
         try Task.checkCancellation()
-        guard samples.count == request.sampleCount,
-            (1...SpeechModelWire.maximumSamples).contains(samples.count)
+        guard samples.count == request.sampleCount, request.job.sampleCounts.contains(samples.count)
         else {
             throw SpeechModelWire.Failure.unavailable
         }

@@ -62,7 +62,10 @@ Parakeet or Qwen Core ML model that `SpeechModelHelper` runs out of process for
   recording); nothing is written to disk or sent anywhere, and either engine runs on device — a
   local model's helper receives the samples over a pipe.
 - **The engine is read once per session.** `begin` captures `dictationEngine`, so changing it
-  mid-recording never mixes engines between live chunks and the final pass. A local model that is
+  mid-recording never mixes engines between live chunks and the final pass. The engine is warmed
+  from the press: a local model is held with `SpeechModelManager.beginUse` until the session resets,
+  and an installed Apple model is loaded by `DictationTranscriber.warm`, so neither loads after the
+  recording ends. A local model that is
   not downloaded refuses the session up front with a HUD naming it, and nothing is recorded. A live
   chunk's request to a local model is not cancelled when the recording finishes, since cancelling
   stops that model's helper just before the final pass needs it.
@@ -103,6 +106,11 @@ Parakeet or Qwen Core ML model that `SpeechModelHelper` runs out of process for
   samples (half a second later for a Bluetooth headset, which drops output while it switches) and
   `dt-confirm.caf` when the recording stops; cancelling is silent. They are undocumented resources of
   `AssistantServices.framework`, and a missing one is skipped.
+- **The capsule answers the press, and brightens only once the microphone is live.** It appears
+  dimmed at once, so a cold start never looks like a missed shortcut, and goes to full strength when
+  capture is running: speech before that is not recorded. Opening the microphone runs off the main
+  thread, alongside the locale and model lookups rather than after them, and a chosen microphone is
+  found by its ID, not a discovery session. Return while it is dimmed finishes as soon as it is live.
 - **The capsule is Liquid Glass, and stops when hidden.** 21 logarithmic bands, 32–5000 Hz, at most
   twenty updates a second from a reused 512-point Accelerate transform on the capture queue;
   transcribing swaps them for a sweeping wave that Reduce Motion pauses. Closing drops the hosting

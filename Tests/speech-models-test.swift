@@ -99,6 +99,11 @@ struct SpeechModelsTest {
             try? JSONDecoder().decode(SpeechModelWire.Response.self, from: $0)
         }
         check("a response round-trips", decoded?.transcription == response.transcription)
+        check(
+            "only a load carries no samples",
+            SpeechModelWire.Job.load.sampleCounts == 0...0
+                && SpeechModelWire.Job.transcribe.sampleCounts
+                    == 1...SpeechModelWire.maximumSamples)
         let words = (0..<3_000).map { SpeechModelWire.Word(text: " word", start: Double($0), end: 0) }
         let size =
             (try? JSONEncoder().encode(SpeechModelWire.Transcription(text: "", words: words)))?
@@ -256,6 +261,18 @@ struct SpeechModelsTest {
         check("and drops its helper", !models.loadedModels.contains(.redux))
         let again = try? await models.transcribe(samples, model: .redux)
         check("the next request starts a fresh helper", again?.text == "redux 1600 -")
+
+        await models.release(.qwenSmall)
+        models.beginUse(.qwenSmall)
+        for _ in 0..<250 where !models.loadedModels.contains(.qwenSmall) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        check("a recording loads its model before any request", models.loadedModels.contains(.qwenSmall))
+        let held = try? await models.transcribe(samples, model: .qwenSmall)
+        check("and the held model answers the request", held?.text == "qwen-0.6b 1600 -")
+        models.endUse(.qwenSmall)
+        models.endUse(.qwenSmall)
+        check("an unmatched end of use is ignored", models.loadedModels.contains(.qwenSmall))
 
         try? await models.delete(.redux)
         check(

@@ -33,7 +33,7 @@ bundled and no package is added.
 
 - **`AppCore` owns `SpeechModelManager` and `SpeechModelCoordinator`, and only it.** Both are lazy;
   listing installed models is the only work on first use, and no helper starts until a feature
-  transcribes. Dictation and Live Transcript are handed the manager; Settings reaches the coordinator.
+  records or transcribes. Dictation and Live Transcript are handed the manager; Settings reaches the coordinator.
 - **Core ML never loads in the app.** Model loading, features and decoding run in
   `Contents/Helpers/SpeechModelHelper`, a command-line tool target built from `Helper/` plus the
   Foundation-only files it shares (`SpeechModel`, `SpeechModelWire`, `QwenLanguage`, `ParakeetWords`,
@@ -42,15 +42,19 @@ bundled and no package is added.
   model's earlier ones instead of being refused, so Live Transcript's two sources and Dictation can
   share a model. Two models run in two helpers. Cancelling an in-flight request terminates its helper,
   and a failed one is dropped too; the next request starts a fresh one, reloading the model.
-- **A minute idle releases a model.** Once a model has no request pending, its helper quits after
-  `idleRelease` (60 s), returning its memory. Removing a model stops its helper first; quitting Blitz
-  terminates every helper.
+- **A minute idle releases a model.** Once a model has no request pending and no use held, its helper
+  quits after `idleRelease` (60 s), returning its memory. Removing a model stops its helper first;
+  quitting Blitz terminates every helper.
+- **A recording loads its model up front.** `beginUse` starts the helper with a `load` request and
+  holds the model until `endUse`, so a reload — over a second for Parakeet · Ultra once its files
+  have left memory, far longer if macOS has purged the Neural Engine cache — runs while the user
+  speaks, not after.
 - **Audio stays in memory.** Samples cross the pipe as raw Float32 after a JSON frame, at most five
   minutes of 16 kHz mono; nothing is written to disk or sent anywhere. Frames are bounded at 512 KB, room
   for five minutes of timed words, a window's three voices, or an echo call's 4,096 samples.
-- **A request says what it is.** `Request.job` is `transcribe`, `voices` or `echo`, and each model
-  answers only its own: a recogniser refuses `voices`, and so on, so a mix-up fails rather than
-  answering nonsense. Only an echo request reads `resets`.
+- **A request says what it is.** `Request.job` is `transcribe`, `voices`, `echo` or `load`, and each
+  model answers only its own: a recogniser refuses `voices`, and so on, so a mix-up fails rather than
+  answering nonsense. Only an echo request reads `resets`; a `load` carries no samples and only loads.
 - **Downloads follow the networked-feature rule.** `SpeechModelDownloader` uses a private
   `.ephemeral` session with `urlCache = nil`. Each model names its repository and full revision; the
   file list comes from the Hugging Face tree API at that revision, every file's size must match it,

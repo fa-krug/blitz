@@ -27,6 +27,13 @@ nonisolated enum SpeechModelWire {
         case voices
         /// The microphone's samples, then as many the speakers played; state carries between calls.
         case echo
+        /// No samples: the model loads, so a recording's first request finds it ready.
+        case load
+
+        /// The sample counts a request of this job may carry.
+        var sampleCounts: ClosedRange<Int> {
+            self == .load ? 0...0 : 1...SpeechModelWire.maximumSamples
+        }
     }
 
     struct Request: Codable, Sendable {

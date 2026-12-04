@@ -57,6 +57,15 @@ enum DictationTranscriber {
         return try await AssetInventory.assetInstallationRequest(supporting: [module(for: locale)])
     }
 
+    /// Loads an installed model while the user speaks; `.lingering` keeps it for the real pass.
+    nonisolated static func warm(_ locale: Locale) async {
+        let analyzer = SpeechAnalyzer(
+            modules: [module(for: locale)],
+            options: SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .lingering))
+        try? await analyzer.prepareToAnalyze(in: nil)
+        await analyzer.cancelAndFinishNow()
+    }
+
     /// Fetches a missing model first, so a first dictation needs no visit to Settings.
     nonisolated static func transcribe(_ samples: [Float], locale: Locale) async throws -> String {
         let transcriber = module(for: locale)

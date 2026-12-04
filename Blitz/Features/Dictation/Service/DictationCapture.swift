@@ -46,16 +46,34 @@ final class DictationCapture {
             access = AVCaptureDevice.authorizationStatus(for: .audio)
         }
         guard access == .authorized else { throw Failure.microphoneDenied }
-        let chosen = microphoneID.flatMap { id in Self.microphones.first { $0.uniqueID == id } }
+        let collector = try DictationAudioCollector(
+            onLevels: { [weak self] levels in
+                Task { @MainActor [weak self] in self?.onLevels?(levels) }
+            },
+            onLimit: { [weak self] in
+                Task { @MainActor [weak self] in self?.onLimit?() }
+            })
+        // A cold device takes hundreds of milliseconds to open, which must not stall main.
+        let opened = try await Task.detached(priority: .userInitiated) {
+            try Self.open(microphoneID: microphoneID, collector: collector)
+        }.value
+        isBluetooth = opened.isBluetooth
+        session = opened.session
+        output = opened.output
+        self.collector = collector
+    }
+
+    nonisolated private static func open(
+        microphoneID: String?, collector: DictationAudioCollector
+    ) throws -> OpenedCapture {
+        // By ID, not a discovery session, which costs a cold start a quarter second.
+        let chosen = microphoneID.flatMap(AVCaptureDevice.init(uniqueID:))
         guard let device = chosen ?? AVCaptureDevice.default(for: .audio) else {
             throw Failure.microphoneUnavailable
         }
-        isBluetooth = [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE]
-            .contains(UInt32(bitPattern: device.transportType))
         guard let input = try? AVCaptureDeviceInput(device: device) else {
             throw Failure.captureUnavailable
         }
-
         let capture = AVCaptureSession()
         let output = AVCaptureAudioDataOutput()
         output.audioSettings = [
@@ -71,23 +89,15 @@ final class DictationCapture {
         }
         capture.addInput(input)
         capture.addOutput(output)
-        let collector = try DictationAudioCollector(
-            onLevels: { [weak self] levels in
-                Task { @MainActor [weak self] in self?.onLevels?(levels) }
-            },
-            onLimit: { [weak self] in
-                Task { @MainActor [weak self] in self?.onLimit?() }
-            })
         output.setSampleBufferDelegate(collector, queue: collector.queue)
-        session = capture
-        self.output = output
-        self.collector = collector
-        let box = CaptureSessionBox(session: capture)
-        await Task.detached { box.session.startRunning() }.value
+        capture.startRunning()
         guard capture.isRunning else {
-            _ = await stop()
+            output.setSampleBufferDelegate(nil, queue: nil)
             throw Failure.captureUnavailable
         }
+        let isBluetooth = [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE]
+            .contains(UInt32(bitPattern: device.transportType))
+        return OpenedCapture(session: capture, output: output, isBluetooth: isBluetooth)
     }
 
     /// Everything recorded; the microphone is off by the time it returns.
@@ -110,7 +120,14 @@ final class DictationCapture {
     }
 }
 
-/// Unchecked because the session is configured on main and only started or stopped off it.
+/// Unchecked because the session is configured off main and only handed over once it runs.
+private struct OpenedCapture: @unchecked Sendable {
+    let session: AVCaptureSession
+    let output: AVCaptureAudioDataOutput
+    let isBluetooth: Bool
+}
+
+/// Unchecked because only one task at a time starts or stops the session.
 private struct CaptureSessionBox: @unchecked Sendable {
     let session: AVCaptureSession
 }
