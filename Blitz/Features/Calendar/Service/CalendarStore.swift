@@ -43,6 +43,9 @@ final class CalendarStore {
     private let openTargetsKey = "meetingCalendarOpenTargets"
     /// Only the calendars sent elsewhere, so a calendar added later opens in Calendar.
     private var openTargets: [String: CalendarOpenTarget]
+    private let newEventCalendarKey = "newEventCalendar"
+    /// Nil follows macOS's own default, which is also where a since-removed choice falls back.
+    private(set) var newEventCalendarID: String?
 
     /// Built on first use, so a Mac with the feature off never loads EventKit at launch.
     @ObservationIgnored private var eventStore: EKEventStore?
@@ -57,6 +60,7 @@ final class CalendarStore {
         hiddenCalendarIDs = Set(defaults.stringArray(forKey: hiddenKey) ?? [])
         let storedTargets = defaults.dictionary(forKey: openTargetsKey) as? [String: String] ?? [:]
         openTargets = storedTargets.compactMapValues(CalendarOpenTarget.init(rawValue:))
+        newEventCalendarID = defaults.string(forKey: newEventCalendarKey)
     }
 
     /// TCC sends nothing when a grant changes in Settings, so anything acting on `access` re-reads.
@@ -152,7 +156,8 @@ final class CalendarStore {
             sources
             .map {
                 MeetingCalendar(
-                    id: $0.calendarIdentifier, title: $0.title, accountName: $0.source.title)
+                    id: $0.calendarIdentifier, title: $0.title, accountName: $0.source.title,
+                    acceptsNewEvents: $0.allowsContentModifications)
             }
             .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
 
@@ -312,9 +317,13 @@ final class CalendarStore {
         } != nil
     }
 
-    /// The calendar it landed on, or nil when none accepts new events.
-    func createEvent(_ request: CalendarToolCatalog.NewEvent) -> String? {
-        saveNewEvent { event in
+    /// The calendar it landed on, or nil when that calendar is gone or refused the write.
+    func createEvent(_ request: CalendarToolCatalog.NewEvent, in target: CalendarToolTarget)
+        -> String?
+    {
+        guard access == .granted, let calendar = currentStore().calendar(withIdentifier: target.id)
+        else { return nil }
+        return saveNewEvent(on: calendar) { event in
             event.title = request.title
             event.isAllDay = request.isAllDay
             event.startDate = request.start
@@ -324,17 +333,30 @@ final class CalendarStore {
         }
     }
 
-    /// Where a new event goes, named before it is written so the confirmation can say so.
-    var defaultCalendarName: String? {
-        guard access == .granted else { return nil }
-        return currentStore().defaultCalendarForNewEvents?.title
+    /// Every calendar a chat may write to, the one new events go to marked as the default.
+    func newEventTargets() -> [CalendarToolTarget] {
+        refreshAccess()
+        guard access == .granted else { return [] }
+        let open = currentStore().calendars(for: .event).filter(\.allowsContentModifications)
+        return CalendarToolTarget.targets(
+            open.map { ($0.calendarIdentifier, $0.title, $0.source.title) },
+            defaultID: newEventCalendar()?.calendarIdentifier)
     }
 
-    private func saveNewEvent(_ fill: (EKEvent) -> Void) -> String? {
+    /// The choice in Settings while it still takes events, else macOS's own default.
+    private func newEventCalendar() -> EKCalendar? {
         let store = currentStore()
-        guard access == .granted, let calendar = store.defaultCalendarForNewEvents else {
-            return nil
+        if let newEventCalendarID, let chosen = store.calendar(withIdentifier: newEventCalendarID),
+            chosen.allowsContentModifications
+        {
+            return chosen
         }
+        return store.defaultCalendarForNewEvents
+    }
+
+    private func saveNewEvent(on calendar: EKCalendar? = nil, _ fill: (EKEvent) -> Void) -> String? {
+        let store = currentStore()
+        guard access == .granted, let calendar = calendar ?? newEventCalendar() else { return nil }
         let event = EKEvent(eventStore: store)
         event.calendar = calendar
         fill(event)
@@ -392,6 +414,17 @@ final class CalendarStore {
         }
         defaults.set(Array(hiddenCalendarIDs), forKey: hiddenKey)
         reload()
+    }
+
+    func setNewEventCalendar(id: String?) {
+        newEventCalendarID = id
+        defaults.set(id, forKey: newEventCalendarKey)
+    }
+
+    /// What "macOS Default" stands for, so the picker can name it.
+    var systemDefaultCalendarName: String? {
+        guard access == .granted else { return nil }
+        return currentStore().defaultCalendarForNewEvents?.title
     }
 
     func openTarget(forCalendarID id: String) -> CalendarOpenTarget {

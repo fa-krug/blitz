@@ -874,6 +874,8 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
   joins, one long past does not
 - Create Event writes to the default calendar and shows up on the card, the schedule and the launcher
   without a relaunch; a blank title leaves the dialog up on ↵ and on a click
+- Create Event writes to the calendar chosen in New Events Go To; a chat asked for an event without
+  naming a calendar asks which, and one asked for "the Family calendar" writes there
 - Arrow keys move the caret in the New Event title field, and still step the Set Volume slider
 - Type a New Event title, click another app: the dialog closes, and Create Event reopens on that
   title; Escape or Cancel instead, and it reopens blank. Editing one reminder or contact, clicking

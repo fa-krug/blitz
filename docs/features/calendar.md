@@ -45,7 +45,8 @@ camera preview, and individual events as searchable launcher entries.
   grants**, so a prompt that fails or is dismissed can never leave the feature reading as on with no
   access. Enabling is re-offered whenever access is anything but granted — by the Calendar pane and by
   the Permissions pane — so a TCC record lost after the setting was already on never strands it.
-- **Per-calendar toggles and open targets live on `CalendarStore`, not `AppSettings`.** Calendar
+- **Per-calendar toggles, open targets and the new-event calendar live on `CalendarStore`, not
+  `AppSettings`.** Calendar
   identifiers are machine-specific, so they are deliberately outside the backup mirror — the same
   reasoning as `palettePosition`.
 - **`MeetingEvent` carries only what a row needs.** Location, notes and attendees are read for one
@@ -77,6 +78,7 @@ camera preview, and individual events as searchable launcher entries.
 - **`MeetingDetails`** — one occurrence's location, notes as plain text, and attendees.
 - **`CalendarToolEvent`** / **`CalendarToolCatalog`** — what a chat model reads of an occurrence, and
   the tools it is offered: their schemas, the reading of a call, the answer and the confirmation line.
+- **`CalendarToolTarget`** — a calendar a chat may write to, under the one name the model sends back.
 
 ### Finding the link
 
@@ -341,8 +343,12 @@ are. The query runs on the main actor like `reload`: a quarter of events is stil
 
 A create call names a title and a start — a date-only start is all day — and an end or a duration,
 half an hour unless given. It is checked before anyone is asked: a refusal is a sentence the model
-can correct, never a dialog. The event goes on the default calendar; at Ask the dialog names it
-with the rest of the summary, at Allow it is added straight away, and either way the answer says
+can correct, never a dialog. The tool's description lists every calendar that takes new events,
+the default marked, and tells the model to ask when the user named none and more than one could
+fit; with more than one, `calendar` is required, and a call naming none, or a name that matches no
+calendar or more than one, is refused with the list — never quietly sent to the default. A shared
+title is named with its account, and an unambiguous part of a name is enough. At Ask the dialog names
+the calendar with the rest of the summary, at Allow it is added straight away, and either way the answer says
 where it landed. The New Event prompt is not reused: it offers starts from now, and
 a chat asks for any day.
 
@@ -358,6 +364,10 @@ defaults to on. Holidays and Birthdays are what people switch off. Each row also
 for where its meetings open; only the calendars sent to Outlook are stored, so a new one defaults to
 Calendar. The Outlook choice is disabled while nothing on this Mac answers `ms-outlook:`, yet a
 stored one still shows, because opening falls back anyway.
+
+`New Events Go To` heads that list: where Create Event writes, and which calendar the chat tool marks
+as its default. Unset, it is macOS's own default, named in the picker; a chosen calendar since removed
+or made read-only reads as that default again, which is also where writing falls back.
 
 `autoJoinMeetings` and `cameraPreview` join `calendarEnabled` in
 `SettingsBackupCoverage.deliberatelyExcluded`: one arms the app to open links unattended and the

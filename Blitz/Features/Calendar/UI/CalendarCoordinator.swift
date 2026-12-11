@@ -316,7 +316,9 @@ final class CalendarCoordinator {
 
     /// The halves the agent's rules offer; the feature switch is already part of those rules.
     func chatTools(read: Bool, write: Bool, now: Date) -> [AITool] {
-        CalendarToolCatalog.tools(canRead: read, canWrite: write, now: now, calendar: .current)
+        CalendarToolCatalog.tools(
+            canRead: read, canWrite: write, targets: write ? store.newEventTargets() : [], now: now,
+            calendar: .current)
     }
 
     /// A call is read before the gate is asked, so a bad one is a sentence and never a dialog.
@@ -347,14 +349,21 @@ final class CalendarCoordinator {
     private func create(
         _ event: CalendarToolCatalog.NewEvent, callID: String, authorize: AgentAuthorization
     ) async -> AIToolResult {
+        let target: CalendarToolTarget
+        do throws(AIToolArguments.Invalid) {
+            target = try CalendarToolCatalog.target(
+                named: event.calendarName, in: store.newEventTargets())
+        } catch {
+            return .failure(callID, error.message)
+        }
         let summary = CalendarToolCatalog.summary(
-            of: event, calendarName: store.defaultCalendarName, calendar: .current)
+            of: event, calendarName: target.name, calendar: .current)
         let prompt = AgentPrompt.write(
             title: "Add \u{201C}\(event.title)\u{201D} to your calendar?", message: summary,
             symbol: AgentTool.calendarWrite.symbolName)
         if let refusal = await authorize(prompt) { return .failure(callID, refusal) }
-        guard let calendarName = store.createEvent(event) else {
-            return .failure(callID, "No calendar on this Mac accepts new events.")
+        guard let calendarName = store.createEvent(event, in: target) else {
+            return .failure(callID, "\u{201C}\(target.name)\u{201D} did not accept the event.")
         }
         return AIToolResult(
             callID: callID, content: "Added \u{201C}\(event.title)\u{201D} to \(calendarName).",

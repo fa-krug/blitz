@@ -200,6 +200,7 @@ private struct CalendarPickerSection: View {
 
     var body: some View {
         Section {
+            NewEventCalendarPicker()
             SettingsFilterField(prompt: "Search calendars…", query: $query)
 
             if calendars.isEmpty {
@@ -224,6 +225,44 @@ private struct CalendarPickerSection: View {
     private var emptyMessage: String {
         if !query.isEmpty { return "No matches for “\(query)”." }
         return store.access == .granted ? "No calendars on this Mac." : "Nothing to show yet."
+    }
+}
+
+/// Where Create Event and the chat's Create Event write when no calendar is named.
+private struct NewEventCalendarPicker: View {
+    @Environment(CalendarStore.self) private var store
+
+    private var writable: [MeetingCalendar] {
+        store.calendars.filter(\.acceptsNewEvents)
+    }
+
+    var body: some View {
+        Picker(selection: selection) {
+            Text(systemTitle).tag(String?.none)
+            Divider()
+            ForEach(writable) { calendar in
+                Text("\(calendar.title) \u{2014} \(calendar.accountName)")
+                    .tag(Optional(calendar.id))
+            }
+        } label: {
+            SettingsRowTitle(.calendarCalendars, "New Events Go To")
+            Text("Create Event, and chats that name no calendar.")
+        }
+    }
+
+    private var systemTitle: String {
+        store.systemDefaultCalendarName.map { "macOS Default (\($0))" } ?? "macOS Default"
+    }
+
+    /// A calendar since removed or made read-only reads as the default it now falls back to.
+    private var selection: Binding<String?> {
+        Binding(
+            get: {
+                writable.contains { $0.id == store.newEventCalendarID }
+                    ? store.newEventCalendarID : nil
+            },
+            set: { store.setNewEventCalendar(id: $0) }
+        )
     }
 }
 

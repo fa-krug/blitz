@@ -42,6 +42,7 @@ struct CalendarTests {
         chatToolOffer()
         chatToolListing()
         chatToolCreation()
+        chatToolCalendarChoice()
         chatToolAnswers()
         openTargets()
 
@@ -747,7 +748,7 @@ struct CalendarTests {
     static func chatToolOffer() {
         func offer(read: Bool, write: Bool) -> [AITool] {
             CalendarToolCatalog.tools(
-                canRead: read, canWrite: write, now: october(3, 14), calendar: calendar)
+                canRead: read, canWrite: write, targets: [], now: october(3, 14), calendar: calendar)
         }
         let readOnly = offer(read: true, write: false)
         expect(
@@ -805,7 +806,7 @@ struct CalendarTests {
         expect(
             timed == .init(
                 title: "Dentist", start: october(4, 9), end: october(4, 9, 30), isAllDay: false, location: nil,
-                notes: nil),
+                notes: nil, calendarName: nil),
             "it runs the default half hour, its title trimmed")
         guard case .create(let longer)? = toolRequest(
             create, #"{"title": "Review", "start": "2026-10-04T09:00", "durationMinutes": "45", "location": "Room 2"}"#)
@@ -836,6 +837,63 @@ struct CalendarTests {
         let summary = CalendarToolCatalog.summary(of: longer, calendarName: "Work", calendar: posix)
         expect(summary.hasPrefix("Sunday, Oct 4, "), "the confirmation leads with the day")
         expect(summary.contains("\u{00B7} Work\nRoom 2"), "then the calendar, and the place below")
+    }
+
+    static func chatToolCalendarChoice() {
+        let targets = CalendarToolTarget.targets(
+            [
+                ("w", "Work", "Exchange"), ("f1", "Family", "iCloud"), ("f2", "family", "Google"),
+                ("r", "Roster", "iCloud")
+            ],
+            defaultID: "r")
+        expect(
+            targets.map(\.name) == ["Roster", "family (Google)", "Family (iCloud)", "Work"],
+            "the default leads, and a title two accounts share is named with its account")
+        expect(targets.first?.isDefault == true && targets.dropFirst().allSatisfy { !$0.isDefault },
+            "only the default says so")
+
+        let create = CalendarToolCatalog.tools(
+            canRead: false, canWrite: true, targets: targets, now: october(3, 14), calendar: calendar
+        ).first
+        expect(
+            create?.description.contains("\u{201C}Roster\u{201D} (default), \u{201C}family (Google)\u{201D}")
+                == true && create?.description.contains("ask which") == true,
+            "the model sees every calendar it may pick, and is told to ask rather than guess")
+        expect(
+            create?.parameters.objectValue?["required"]?.arrayValue?.contains(.string("calendar")) == true,
+            "with a choice to make, the calendar is required")
+        let single = CalendarToolCatalog.tools(
+            canRead: false, canWrite: true, targets: [targets[3]], now: october(3, 14), calendar: calendar
+        ).first
+        expect(
+            single?.parameters.objectValue?["required"]?.arrayValue?.contains(.string("calendar")) == false
+                && single?.description.contains("ask which") == false,
+            "with one calendar there is nothing to choose")
+
+        func pick(_ name: String?, in list: [CalendarToolTarget] = targets) -> String? {
+            try? CalendarToolCatalog.target(named: name, in: list).id
+        }
+        expect(pick("work") == "w", "a name matches whatever its case")
+        expect(pick("Family (iCloud)") == "f1", "a shared title is told apart by its account")
+        expect(pick("Google") == "f2", "a part of one name is enough when it fits only that one")
+        expect(pick("Family") == nil, "a part that fits two names picks neither")
+        expect(pick("Holidays") == nil, "an unknown calendar is refused, never swapped for the default")
+        expect(pick(nil) == nil, "with several calendars, naming none is refused")
+        expect(pick(nil, in: [targets[3]]) == "w", "with one, it is the one")
+        expect(pick("Work", in: []) == nil, "with none, there is nowhere to write")
+        do throws(AIToolArguments.Invalid) {
+            _ = try CalendarToolCatalog.target(named: nil, in: targets)
+        } catch {
+            expect(
+                error.message.contains("\u{201C}Work\u{201D}") && error.message.contains("Ask the user"),
+                "the refusal lists the calendars and says to ask")
+        }
+
+        guard case .create(let named)? = toolRequest(
+            CalendarToolCatalog.createEventName,
+            #"{"title": "Technician", "start": "2026-10-04T12:00", "calendar": " Family "}"#)
+        else { return fail("a create call naming a calendar is accepted") }
+        expect(named.calendarName == "Family", "the calendar is read, trimmed")
     }
 
     static func chatToolAnswers() {

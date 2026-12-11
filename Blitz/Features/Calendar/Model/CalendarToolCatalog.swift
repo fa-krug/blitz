@@ -27,6 +27,8 @@ enum CalendarToolCatalog {
         let isAllDay: Bool
         let location: String?
         let notes: String?
+        /// As the model sent it; `target(named:in:)` reads it against the calendars on hand.
+        let calendarName: String?
     }
 
     static func handles(_ name: String) -> Bool {
@@ -34,7 +36,9 @@ enum CalendarToolCatalog {
     }
 
     /// Each half is offered only where the agent's rules allow it, so a model never sees the rest.
-    static func tools(canRead: Bool, canWrite: Bool, now: Date, calendar: Calendar) -> [AITool] {
+    static func tools(
+        canRead: Bool, canWrite: Bool, targets: [CalendarToolTarget], now: Date, calendar: Calendar
+    ) -> [AITool] {
         let now = AIToolDate.describeNow(now, calendar: calendar)
         let list = AITool(
             name: listEventsName,
@@ -55,11 +59,15 @@ enum CalendarToolCatalog {
         guard canWrite else { return reads }
         let create = AITool(
             name: createEventName,
-            description: "Add an event to the user's default calendar, in the user's local "
-                + "time. Now: \(now). The user may be asked to confirm, and may decline.",
+            description: "Add an event to one of the user's calendars, in the user's local "
+                + "time. Now: \(now). \(choice(among: targets))The user may be asked to "
+                + "confirm, and may decline.",
             parameters: AIToolJSON.object(
                 properties: [
                     "title": AIToolJSON.string("What the event is called."),
+                    "calendar": AIToolJSON.string(
+                        "The calendar's name, exactly as listed."
+                            + (targets.count > 1 ? "" : " Optional.")),
                     "start": AIToolJSON.string(
                         "YYYY-MM-DDTHH:MM for a timed event, YYYY-MM-DD for an all-day one."),
                     "end": AIToolJSON.string(
@@ -70,9 +78,46 @@ enum CalendarToolCatalog {
                     "location": AIToolJSON.string("Optional."),
                     "notes": AIToolJSON.string("Optional.")
                 ],
-                required: ["title", "start"]),
+                required: targets.count > 1 ? ["title", "calendar", "start"] : ["title", "start"]),
             origin: origin, title: "Create Event")
         return reads + [create]
+    }
+
+    /// Every name, so the model can match the user's words, or see that it has to ask.
+    private static func choice(among targets: [CalendarToolTarget]) -> String {
+        guard targets.count > 1 else { return "" }
+        let names = targets.map { "\(quoted($0.name))\($0.isDefault ? " (default)" : "")" }
+        return "Calendars that take new events: \(names.joined(separator: ", ")). Use the one "
+            + "the user named; if they named none and more than one could fit, ask which "
+            + "before calling. "
+    }
+
+    /// Which calendar a create call means: its name, or one unambiguous part of one.
+    static func target(
+        named name: String?, in targets: [CalendarToolTarget]
+    ) throws(AIToolArguments.Invalid) -> CalendarToolTarget {
+        guard let first = targets.first else {
+            throw Invalid("No calendar on this Mac accepts new events.")
+        }
+        let listed = targets.map { quoted($0.name) }.joined(separator: ", ")
+        guard let name else {
+            guard targets.count > 1 else { return first }
+            throw Invalid(
+                "Name the calendar, one of \(listed). Ask the user if they have not said which.")
+        }
+        if let exact = targets.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })
+        {
+            return exact
+        }
+        let partial = targets.filter { $0.name.localizedCaseInsensitiveContains(name) }
+        guard partial.count == 1 else {
+            throw Invalid("No calendar is called \(quoted(name)). Choose one of \(listed).")
+        }
+        return partial[0]
+    }
+
+    private static func quoted(_ text: String) -> String {
+        "\u{201C}\(text)\u{201D}"
     }
 
     static func request(
@@ -126,7 +171,8 @@ enum CalendarToolCatalog {
                 calendar: calendar)
         return NewEvent(
             title: title, start: startDate, end: endDate, isAllDay: start.time == nil,
-            location: arguments.string("location"), notes: arguments.string("notes"))
+            location: arguments.string("location"), notes: arguments.string("notes"),
+            calendarName: arguments.string("calendar"))
     }
 
     private static func lastDay(

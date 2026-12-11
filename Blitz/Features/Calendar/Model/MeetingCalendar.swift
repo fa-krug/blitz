@@ -6,4 +6,5 @@ struct MeetingCalendar: Identifiable, Hashable, Sendable {
     let title: String
     /// The owning account, so two "Calendar" entries from different accounts stay tellable apart.
     let accountName: String
+    let acceptsNewEvents: Bool
 }

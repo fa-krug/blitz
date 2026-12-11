@@ -314,7 +314,7 @@ struct AgentPolicyTests {
         func catalogs(read: Bool, write: Bool) -> [String] {
             let now = Date()
             return (CalendarToolCatalog.tools(
-                canRead: read, canWrite: write, now: now, calendar: .current)
+                canRead: read, canWrite: write, targets: [], now: now, calendar: .current)
                 + ReminderToolCatalog.tools(
                     canRead: read, canWrite: write, now: now, calendar: .current)).map(\.name)
         }

@@ -785,6 +785,9 @@ enum SettingsSearchCatalog {
             group: .calendarCommands, "Calendar commands",
             keywords: ["shortcut", "launcher", "join", "schedule", "create event"]),
         .init(
+            .calendarCalendars, "New Events Go To",
+            keywords: ["default calendar", "create event", "new event", "chat", "agent"]),
+        .init(
             group: .calendarCalendars, "Calendars",
             keywords: [
                 "accounts", "sources", "choose", "icloud", "google", "outlook", "exchange", "open"
