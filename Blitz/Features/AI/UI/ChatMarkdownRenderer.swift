@@ -338,19 +338,9 @@ struct ChatMarkdownRenderer {
         return string
     }
 
-    /// Every match takes the find tint; the current one the solid mark, and the tag found later.
     private func mark(_ text: NSMutableAttributedString, leaf: [Int]) {
-        guard let highlight = source.highlight else { return }
-        let plain = text.string
-        for (index, range) in ChatFindIndex.ranges(of: highlight.query, in: plain).enumerated() {
-            let span = NSRange(range, in: plain)
-            let isCurrent = highlight.current?.leaf == leaf && highlight.current?.index == index
-            let tint = isCurrent ? Theme.Colors.findCurrent : Theme.Colors.findMatch
-            text.addAttribute(.backgroundColor, value: NSColor(tint), range: span)
-            guard isCurrent else { continue }
-            text.addAttribute(.foregroundColor, value: NSColor(Theme.Colors.findCurrentInk), range: span)
-            text.addAttribute(Self.currentMatch, value: true, range: span)
-        }
+        guard let current = source.highlight?.mark(text, leaf: leaf) else { return }
+        text.addAttribute(Self.currentMatch, value: true, range: current)
     }
 
     /// After find, whose matches count the text as the reply wrote it, without the numbers.

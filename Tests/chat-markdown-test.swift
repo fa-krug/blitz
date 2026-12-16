@@ -57,6 +57,7 @@ struct ChatMarkdownTests {
         streamedPartsParseAsTheWhole()
         streamedChoicesSplitAsTheWhole()
         cachedRendersMatchAWholeRender()
+        growingThinkingMatchesAWholeDraw()
         print("\(passes) passed, \(failures) failed")
         if failures > 0 { exit(1) }
     }
@@ -424,6 +425,44 @@ struct ChatMarkdownTests {
             check(shape, chunk: 1, "shape \(index)")
         }
         check(ChatMarkdownFixture.longReply(sections: 4), chunk: 53, "the long reply")
+    }
+
+    /// Thinking is appended to as it streams; find and a changed text draw it afresh.
+    static func growingThinkingMatchesAWholeDraw() {
+        func draw(
+            _ text: String, find: ChatTextHighlight? = nil, with renderer: ChatThinkingRenderer,
+            in storage: NSTextStorage
+        ) -> ChatRenderedText {
+            renderer.update(storage, to: text, highlight: find, leaf: [2], metrics: .standard)
+        }
+        func check(_ text: String, find: ChatTextHighlight? = nil, _ name: String) {
+            let whole = NSTextStorage()
+            _ = draw(text, find: find, with: ChatThinkingRenderer(), in: whole)
+            expect(storage.isEqual(to: whole), "thinking \(name) equals a whole draw")
+            expect(
+                lineFragments(of: layout) == lineFragments(of: laidOut(whole)),
+                "thinking \(name) lays out as a whole draw")
+        }
+        let renderer = ChatThinkingRenderer()
+        let storage = NSTextStorage()
+        let layout = laidOut(storage)
+        let thought = "Weigh the crates 🍎 first.\n\nThen count — twice, since rows differ.\r\nDone é."
+        var text = ""
+        for (index, piece) in ChatMarkdownFixture.chunks(of: thought, size: 3).enumerated() {
+            text += piece
+            _ = draw(text, with: renderer, in: storage)
+            check(text, "update \(index)")
+        }
+        let match = ChatFindOccurrence(messageID: UUID(), leaf: [2], index: 1)
+        let find = ChatTextHighlight(query: "e", current: match)
+        let drawn = draw(text, find: find, with: renderer, in: storage)
+        check(text, find: find, "with find open")
+        let found = ChatFindIndex.ranges(of: "e", in: text)[1]
+        expect(drawn.current == NSRange(found, in: text), "find's current match is where it says")
+        _ = draw(text, with: renderer, in: storage)
+        check(text, "after find closes")
+        _ = draw("Something else", with: renderer, in: storage)
+        check("Something else", "replaced by another text")
     }
 
     static func laidOut(_ storage: NSTextStorage) -> NSLayoutManager {

@@ -40,32 +40,52 @@ struct ChatChoiceChip: View {
                     .truncationMode(.tail)
             }
             .font(metrics.typography.rowTrailing)
-            .chatChip()
+            .chatChoiceSurface()
         }
         .buttonStyle(.plain)
     }
 }
 
-/// The capsule a choice and a source share; a source's number disc sits nearer the leading edge.
-private struct ChatChipSurface: ViewModifier {
+private struct ChatChipShape: ViewModifier {
     @Environment(\.metrics) private var metrics
-    let leadsWithBadge: Bool
+    let leading: CGFloat
 
     func body(content: Content) -> some View {
         content
             .foregroundStyle(Theme.Colors.textPrimary)
-            .padding(.leading, leadsWithBadge ? metrics.spacing.sm : metrics.spacing.xl)
+            .padding(.leading, leading)
             .padding(.trailing, metrics.spacing.xl)
             .padding(.vertical, metrics.spacing.sm)
-            .background { Capsule().fill(Color.clear).frosted(in: Capsule()) }
             .contentShape(Capsule())
     }
 }
 
-extension View {
-    func chatChip(leadsWithBadge: Bool = false) -> some View {
-        modifier(ChatChipSurface(leadsWithBadge: leadsWithBadge))
+private struct ChatChoiceSurface: ViewModifier {
+    @Environment(\.metrics) private var metrics
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(ChatChipShape(leading: metrics.spacing.xl))
+            .background { Capsule().fill(Color.clear).frosted(in: Capsule()) }
     }
+}
+
+/// Flat: every reply keeps its sources, and live glass on each doubled what scrolling cost.
+private struct ChatSourceSurface: ViewModifier {
+    @Environment(\.metrics) private var metrics
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(ChatChipShape(leading: metrics.spacing.sm))
+            .background(Capsule().fill(Theme.Colors.controlSurface))
+    }
+}
+
+extension View {
+    func chatChoiceSurface() -> some View { modifier(ChatChoiceSurface()) }
+
+    /// The number disc sits nearer the leading edge than a choice's glyph.
+    func chatSourceSurface() -> some View { modifier(ChatSourceSurface()) }
 }
 
 /// Chips left to right, wrapping when the row is full.

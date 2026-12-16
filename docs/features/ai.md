@@ -134,8 +134,8 @@ bottom with the model picker. ⌘J hands a Quick AI conversation to the window.
   result, and `displayTitle` prefers a rename, then this, then the first question.
 - **A reply's links are its sources.** `ChatReferences.extract` gathers the web links of a finished
   reply — Markdown links by their own names, bare URLs by host and path — in the order cited, one
-  per page, skipping code, and both surfaces list them under the reply as glass capsules, each led
-  by its number in a disc, that open in the browser and share `chatChip()` with the suggested
+  per page, skipping code, and both surfaces list them under the reply as flat capsules, each led
+  by its number in a disc, that open in the browser and share their capsule shape with the suggested
   replies. The same numbers close the sentence that cited each source, as a raised,
   linked `[n]`: `ChatCitations` finds each link's sentence end in the drawn text and inserts after
   it, two sources in one sentence sharing it, so prose and chips always agree. The preamble asks the model to link a page it relies on inline, so a cited
@@ -663,10 +663,23 @@ and the Actions menu's own chords, and dies with the window.
   that strip, above the code. The text view's tracking area hears the pointer under that strip and
   under anything floated over the transcript, such as Jump to Latest, and `NSTextView` would claim
   an I-beam there; its `mouseMoved` and `cursorUpdate` set the arrow unless the window's hit test
-  lands on the text itself. Thinking folds, search
+  lands on the text itself. An open thinking fold is the same view with `style: .thinking`:
+  `ChatThinkingRenderer` appends what arrived to the text storage, because a SwiftUI `Text` lays out
+  every word again on each 40 ms flush. Thinking folds, search
   and tool rows stay separate views, so a drag spans one segment's text. A fold holding a match
   opens. A glass counter at the transcript's top edge says "3 of 17" with the same steps as
   Return / ⇧↩ in the field and ⌘G / ⇧⌘G anywhere. The sidebar's own filter is still there, by click.
+- **The reader's scrolling always wins.** `ChatTailFollow` decides whether a growing reply pulls the
+  transcript to its end. Nothing moves while a gesture is under way, and any step up leaves the end,
+  however small and even inside `chatFollowTailSlack`. A mouse wheel's phase reads idle after its
+  first notch, so a step up counts without one; that is safe because following rests at the very end
+  and never moves up by itself. Opening finished thinking stays where it was clicked
+  (`chatStayHere`), while live thinking keeps following its newest line. `TranscriptTail` holds the
+  decision in a reference, since a phase and a move told in one update would overwrite each other's
+  `@State`. `chat-tail-follow-test` pins the rule.
+- **The chat window's hosting controllers set `sizingOptions = []`.** Left at the default, SwiftUI
+  asks for the detail pane's ideal size on every update and measures the whole chat on unwrapped
+  lines: about 290 ms per flush on a four-turn chat.
 - **Math is typeset natively, in that same text.** `\(…\)` and `$…$` are inline math, `\[…\]` and
   `$$…$$` display math. `MarkdownMath` finds them before Foundation's Markdown parse, which would
   eat their backslashes. A `$` pairs only by Pandoc's rule — hugging its content, no digit after the
@@ -956,6 +969,9 @@ twenty-first and `AgentMemoryCoordinator` ([Agent](agent.md#memory)) the twenty-
 - Drop a PDF on the pane with a text-only model selected: the HUD refuses it, as a paste would.
 - A long reply streams with the transcript pinned to its end, through a growing composer, a window
   resize and the chips arriving; scrolling up stops it at once, and Jump to Latest resumes it.
+- While a reply streams, scroll up slowly with a trackpad and one notch at a time with a wheel: the
+  text stays where it was put, in both surfaces. Open thinking while it streams and after: it opens
+  at once, live thinking follows its newest line, finished thinking stays at its first.
 - A reasoning fold ends on its last line of text, with no empty stretch under it, in both surfaces.
 - A failed reply keeps what was written in the normal colour; only the closing note is red. Quit
   while a reply streams and reopen the chat: its text is there, closed by "Response interrupted."

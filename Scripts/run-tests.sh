@@ -899,10 +899,12 @@ run chat-markdown-test     Blitz/Platform/Appearance.swift \
                            Blitz/Features/AI/UI/ChatTextHighlight.swift \
                            Blitz/Features/AI/UI/ChatMarkdownRenderer.swift \
                            Blitz/Features/AI/UI/ChatMarkdownRenderCache.swift \
+                           Blitz/Features/AI/UI/ChatThinkingRenderer.swift \
                            Blitz/Features/AI/UI/MathAttachmentCell.swift \
                            Blitz/Features/AI/UI/MathBox.swift \
                            Blitz/Features/AI/UI/MathFont.swift \
                            Blitz/Features/AI/UI/MathLayoutEngine.swift Tests/chat-markdown-fixture.swift
+run chat-tail-follow-test  Blitz/Features/AI/Model/ChatTailFollow.swift
 run -O index chat-markdown-performance Blitz/Platform/Appearance.swift \
                            Blitz/DesignSystem/Theme.swift \
                            Blitz/DesignSystem/InterfaceMetrics.swift \
@@ -912,6 +914,7 @@ run -O index chat-markdown-performance Blitz/Platform/Appearance.swift \
                            Blitz/Features/AI/UI/ChatMarkdownRenderer.swift \
                            Blitz/Features/AI/UI/ChatMarkdownRenderCache.swift \
                            Blitz/Features/AI/UI/ChatMarkdownText.swift \
+                           Blitz/Features/AI/UI/ChatThinkingRenderer.swift \
                            Blitz/Features/AI/UI/MathAttachmentCell.swift \
                            Blitz/Features/AI/UI/MathBox.swift \
                            Blitz/Features/AI/UI/MathFont.swift \

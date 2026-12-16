@@ -401,10 +401,12 @@ context card the gauge raises on hover is glass over a solid `windowBackgroundCo
 rises over transcript text, and sits in the transcript's own frame at its bottom edge, so no window
 size can push it off screen. A reply's choices are frosted capsules in leading-aligned rows that
 rise out of the composer's top edge, each a `ChatChoiceChip` — a glyph then the option — which a
-waiting question's options use too. The capsule is `chatChip()`: `frosted(in: Capsule())` padded
-`spacing.xl` either side. A source chip under a cited reply is the same capsule led by a
-`chatSourceBadge 18` number disc in `controlSurface`, which `chatChip(leadsWithBadge: true)` pulls
-in to `spacing.sm`. Jump to Latest is a `chatJumpToLatest 30` arrow disc at the transcript's bottom
+waiting question's options use too. The capsule is `chatChoiceSurface()`: `frosted(in: Capsule())`
+padded `spacing.xl` either side. A source chip under a cited reply is the same capsule laid flat in
+`controlSurface` (`chatSourceSurface()`), led by a `chatSourceBadge 18` number disc pulled in to
+`spacing.sm`: every finished reply keeps its sources, and SwiftUI re-resolves each live glass
+effect on every scrolled frame, which doubled a long chat's scrolling cost. Glass stays on what a
+transcript shows once. Jump to Latest is a `chatJumpToLatest 30` arrow disc at the transcript's bottom
 edge. A sidebar row whose chat waits on the reader trades its spinner for the wait's symbol in
 `Colors.warning`. While anything is archived, the sidebar's foot is an **Archived** row under a
 divider — `archivebox`, the title and the count in secondary, hover in `Colors.rowHover` at

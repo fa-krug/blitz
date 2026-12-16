@@ -30,18 +30,9 @@ struct ChatTranscriptView: View {
     /// Edits or carries out the chat's live plan; nil leaves every plan card a record.
     var onPlan: ((ChatPlanInput) -> Void)?
     var find: ChatFindHighlight?
-    /// Cleared when the reader scrolls up, so a streaming reply stops dragging them back down.
-    @State private var followsTail = true
+    @State private var tail = TranscriptTail()
 
-    /// Below this a backward move is momentum settling, not the reader asking for the wheel.
-    private static let deliberateScroll: CGFloat = 2
-
-    /// Where the reader sits and whether that is the end; a growing reply moves the end on its own.
-    private struct ScrollMark: Equatable {
-        var offset: CGFloat
-        var container: CGFloat
-        var atEnd: Bool
-    }
+    private static let tailID = "ai-transcript-tail"
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -55,8 +46,7 @@ struct ChatTranscriptView: View {
                             message: message,
                             surface: surface,
                             status: isLast ? status : nil,
-                            onRegenerate: isLast && message.role == .assistant
-                                ? onRegenerate : nil,
+                            onRegenerate: isLast && message.role == .assistant ? onRegenerate : nil,
                             // Only the latest reply's choices still answer anything.
                             onChoose: isLast && message.state == .complete ? onChoose : nil,
                             onQuestion: isLast && message.pendingQuestion != nil ? onQuestion : nil,
@@ -75,13 +65,16 @@ struct ChatTranscriptView: View {
                     }
                     Color.clear
                         .frame(height: metrics.spacing.xxs)
-                        .id("ai-transcript-tail")
                 }
+                .environment(\.chatStayHere, ChatStayHere { tail.change { $0.stayHere() } })
                 .padding(.top, metrics.spacing.xl)
                 .padding(
-                    .bottom,
-                    surface == .palette ? metrics.spacing.chatTranscriptBottom : metrics.spacing.xl
+                    .bottom, surface == .palette ? metrics.spacing.chatTranscriptBottom : metrics.spacing.xl
                 )
+                // Under the padding, so following rests where a reopened chat opens
+                .overlay(alignment: .bottom) {
+                    Color.clear.frame(height: Theme.Size.hairline).id(Self.tailID)
+                }
                 .lineSpacing(metrics.spacing.chatLine)
                 // The gutter sits outside the cap, as the composer's does, so both share a column.
                 .frame(maxWidth: surface == .window ? Theme.Size.aiChatReadingWidth : nil)
@@ -91,32 +84,27 @@ struct ChatTranscriptView: View {
             .modifier(TranscriptScrollChrome(surface: surface))
             // Reopened chats start at the latest message; other anchor roles fight the reader.
             .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .onScrollGeometryChange(for: ScrollMark.self) { geometry in
-                ScrollMark(
-                    offset: geometry.contentOffset.y,
-                    container: geometry.containerSize.height,
-                    // The offset rests at `-insetTop`, so the end is that far past offset plus band
-                    atEnd: geometry.contentOffset.y + geometry.containerSize.height
-                        + geometry.contentInsets.top
-                        >= geometry.contentSize.height - metrics.spacing.chatFollowTailSlack)
+            .onScrollPhaseChange { _, phase in
+                let byReader = phase.isScrolling && phase != .animating
+                tail.change { $0.readerScrolls(byReader) }
+            }
+            .onScrollGeometryChange(for: ChatTailFollow.Position.self) { geometry in
+                ChatTailFollow.Position(
+                    offset: geometry.contentOffset.y, container: geometry.containerSize.height,
+                    content: geometry.contentSize.height, insetTop: geometry.contentInsets.top)
             } action: { old, new in
-                // The offset is the only signal every device gives; the end wins, tested first
-                if new.atEnd {
-                    followsTail = true
-                } else if new.container != old.container || new.offset >= old.offset {
-                    // A scroll asked inside this geometry pass is lost, so the re-pin waits a turn
-                    if followsTail { Task { follow(proxy, always: false) } }
-                } else if new.offset < old.offset - Self.deliberateScroll {
-                    followsTail = false
+                let endMoved = tail.change {
+                    $0.moved(from: old, to: new, slack: metrics.spacing.chatFollowTailSlack)
                 }
+                // A scroll asked inside this geometry pass is lost, so the re-pin waits a turn
+                if endMoved { Task { follow(proxy) } }
             }
             .onChange(of: messages.count) {
-                followsTail = true
-                follow(proxy, always: true)
+                returnToEnd(proxy)
             }
             .onChange(of: find?.current) { _, current in
                 guard current != nil else { return }
-                followsTail = false
+                tail.change { $0.stayHere() }
                 // Next turn: the text holding the match takes its anchor in this same update.
                 Task { @MainActor in
                     withAnimation(.easeOut(duration: Theme.Duration.chatFooter)) {
@@ -124,17 +112,13 @@ struct ChatTranscriptView: View {
                     }
                 }
             }
-            .onChange(of: messages) { follow(proxy, always: false) }
-            .onChange(of: usage) { follow(proxy, always: false) }
+            .onChange(of: messages) { follow(proxy) }
+            .onChange(of: usage) { follow(proxy) }
             .overlay(alignment: .bottom) {
-                ResumeFollowingButton {
-                    followsTail = true
-                    follow(proxy, always: true)
+                ResumeFollowingButton(tail: tail) {
+                    returnToEnd(proxy)
                 }
                 .padding(.bottom, metrics.spacing.lg)
-                .opacity(followsTail ? 0 : 1)
-                .allowsHitTesting(!followsTail)
-                .animation(.easeOut(duration: Theme.Duration.chatFooter), value: followsTail)
             }
         }
     }
@@ -154,10 +138,32 @@ struct ChatTranscriptView: View {
             query: find.query, current: find.current?.messageID == id ? find.current : nil)
     }
 
-    /// A sent message always comes into view; a growing reply only while the reader is at the end.
-    private func follow(_ proxy: ScrollViewProxy, always: Bool) {
-        guard always || followsTail else { return }
-        proxy.scrollTo("ai-transcript-tail", anchor: .bottom)
+    /// A growing reply comes into view only while the reader is at its end.
+    private func follow(_ proxy: ScrollViewProxy) {
+        guard tail.follow.mayFollow else { return }
+        proxy.scrollTo(Self.tailID, anchor: .bottom)
+    }
+
+    /// A sent message always comes into view, as does the end when the reader asks for it.
+    private func returnToEnd(_ proxy: ScrollViewProxy) {
+        tail.change { $0.returnToEnd() }
+        proxy.scrollTo(Self.tailID, anchor: .bottom)
+    }
+}
+
+/// A reference, so a scroll's phase and its move, told in one update, each see the other's change.
+@MainActor
+@Observable
+private final class TranscriptTail {
+    @ObservationIgnored private(set) var follow = ChatTailFollow()
+    /// Observed alone, so scrolling redraws the button and never the messages.
+    private(set) var offersReturn = false
+
+    @discardableResult
+    func change<Result>(_ body: (inout ChatTailFollow) -> Result) -> Result {
+        let result = body(&follow)
+        if offersReturn != follow.offersReturn { offersReturn = follow.offersReturn }
+        return result
     }
 }
 
@@ -176,6 +182,7 @@ private struct TranscriptScrollChrome: ViewModifier {
 /// A fast reply outruns a reader scrolling toward it, so this asks for the tail, not chases it.
 private struct ResumeFollowingButton: View {
     @Environment(\.metrics) private var metrics
+    let tail: TranscriptTail
     let action: () -> Void
 
     var body: some View {
@@ -191,6 +198,9 @@ private struct ResumeFollowingButton: View {
         .buttonStyle(.plain)
         .help("Jump to Latest")
         .accessibilityLabel("Jump to Latest")
+        .opacity(tail.offersReturn ? 1 : 0)
+        .allowsHitTesting(tail.offersReturn)
+        .animation(.easeOut(duration: Theme.Duration.chatFooter), value: tail.offersReturn)
     }
 }
 
@@ -420,7 +430,7 @@ private struct ChatSourceChip: View {
                 }
             }
             .font(metrics.typography.rowTrailing)
-            .chatChip(leadsWithBadge: true)
+            .chatSourceSurface()
         }
         .buttonStyle(.plain)
         .help(reference.url.absoluteString)
@@ -450,7 +460,7 @@ private struct RegenerateButton: View {
 private struct ChatReasoningBlock: View {
     @Environment(\.metrics) private var metrics
     @Environment(\.chatTextHighlight) private var highlight
-    @Environment(\.chatFindPath) private var path
+    @Environment(\.chatStayHere) private var stayHere
     let block: ChatReasoning
     let isThinking: Bool
     @State private var expanded = false
@@ -473,6 +483,8 @@ private struct ChatReasoningBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.spacing.sm) {
             Button {
+                // Finished thinking is read from its top; live thinking by its newest line.
+                if !isThinking, !expanded { stayHere() }
                 withAnimation(.easeOut(duration: Theme.Duration.chatFooter)) { expanded.toggle() }
             } label: {
                 HStack(spacing: metrics.spacing.xs) {
@@ -494,13 +506,7 @@ private struct ChatReasoningBlock: View {
             .buttonStyle(.plain)
             .accessibilityLabel(isOpen ? "Hide reasoning" : "Show reasoning")
             if isOpen {
-                let text = block.displayText
-                Text(highlight?.attributed(text, leaf: path) ?? AttributedString(text))
-                    .findAnchor(highlight, leaf: path)
-                    .font(metrics.typography.rowTrailing)
-                    .foregroundStyle(Theme.Colors.textSecondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                ChatMarkdownText(markdown: block.displayText, style: .thinking)
                     .padding(.leading, metrics.spacing.md)
                     .overlay(alignment: .leading) {
                         Rectangle()

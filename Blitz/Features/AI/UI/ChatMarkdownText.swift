@@ -8,6 +8,7 @@ struct ChatMarkdownText: View {
     @Environment(\.chatCitations) private var citations
     @Environment(\.chatFindPath) private var path
     let markdown: String
+    var style = ChatTextStyle.reply
     /// A reply's own text, whose `choices` fence is the chips' and never drawn.
     var hidesChoices = false
     /// Set while a reply still streams into this text, so an equation still arriving is held back.
@@ -26,7 +27,7 @@ struct ChatMarkdownText: View {
     var body: some View {
         ChatTextRepresentable(
             input: ChatMarkdownInput(
-                markdown: markdown, hidesChoices: hidesChoices, midStream: midStream,
+                markdown: markdown, style: style, hidesChoices: hidesChoices, midStream: midStream,
                 failsLastBlock: failsLastBlock, highlight: highlight, citations: citations, prefix: path,
                 metrics: metrics)
         ) { rect in
@@ -43,9 +44,16 @@ struct ChatMarkdownText: View {
     }
 }
 
+enum ChatTextStyle: Equatable {
+    case reply
+    /// A thinking fold: plain secondary text, shown as the model wrote it.
+    case thinking
+}
+
 /// What the text view is handed; it parses and renders only when this changes.
 struct ChatMarkdownInput: Equatable {
     let markdown: String
+    let style: ChatTextStyle
     let hidesChoices: Bool
     let midStream: Bool
     let failsLastBlock: Bool
@@ -82,6 +90,7 @@ final class ChatSelectableTextView: NSTextView {
     private var choices = ChatChoicesStream()
     private var stream = MarkdownStream()
     private let renderCache = ChatMarkdownRenderCache()
+    private let thinking = ChatThinkingRenderer()
     private var rendered: ChatRenderedText?
     private var headers: [ChatCodeHeader] = []
     private var codeBoxes: [CGRect] = []
@@ -127,15 +136,25 @@ final class ChatSelectableTextView: NSTextView {
     func show(_ next: ChatMarkdownInput) {
         guard next != input, let storage = textStorage else { return }
         input = next
+        switch next.style {
+        case .reply: rendered = renderReply(next, into: storage)
+        case .thinking:
+            rendered = thinking.update(
+                storage, to: next.markdown, highlight: next.highlight, leaf: next.prefix,
+                metrics: next.metrics)
+        }
+        measured = nil
+        layoutOverlays()
+        needsDisplay = true
+    }
+
+    private func renderReply(_ next: ChatMarkdownInput, into storage: NSTextStorage) -> ChatRenderedText {
         let markdown = next.hidesChoices ? choices.split(next.markdown).text : next.markdown
         let blocks = stream.blocks(of: markdown, midStream: next.midStream)
         let source = ChatMarkdownSource(
             blocks: blocks, highlight: next.highlight, citations: next.citations, prefix: next.prefix,
             failedFrom: next.failsLastBlock ? max(blocks.count - 1, 0) : nil, metrics: next.metrics)
-        rendered = renderCache.update(storage, to: source)
-        measured = nil
-        layoutOverlays()
-        needsDisplay = true
+        return renderCache.update(storage, to: source)
     }
 
     /// `nil` is the ideal width; SwiftUI asks the same width repeatedly, so the last is kept.

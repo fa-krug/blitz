@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// What find is looking for in one message, handed down so every text it draws marks the words.
@@ -30,6 +31,22 @@ struct ChatTextHighlight: Equatable {
             if solid { text[lower..<upper].foregroundColor = Theme.Colors.findCurrentInk }
         }
     }
+
+    /// The same marks on AppKit text; answers where the current match is, if it is in this one.
+    func mark(_ text: NSMutableAttributedString, leaf: [Int]) -> NSRange? {
+        let plain = text.string
+        var found: NSRange?
+        for (index, range) in ChatFindIndex.ranges(of: query, in: plain).enumerated() {
+            let span = NSRange(range, in: plain)
+            let solid = current?.leaf == leaf && current?.index == index
+            let tint = solid ? Theme.Colors.findCurrent : Theme.Colors.findMatch
+            text.addAttribute(.backgroundColor, value: NSColor(tint), range: span)
+            guard solid else { continue }
+            text.addAttribute(.foregroundColor, value: NSColor(Theme.Colors.findCurrentInk), range: span)
+            found = span
+        }
+        return found
+    }
 }
 
 extension View {
@@ -44,10 +61,21 @@ extension View {
     }
 }
 
+/// Equal whatever it holds, so handing it down again never redraws a message.
+struct ChatStayHere: Equatable {
+    var action: @MainActor () -> Void = {}
+
+    @MainActor func callAsFunction() { action() }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { true }
+}
+
 extension EnvironmentValues {
     @Entry var chatTextHighlight: ChatTextHighlight?
     /// Where the enclosing view sits in its message, built as `ChatFindIndex.leaves` builds it.
     @Entry var chatFindPath: [Int] = []
     /// A reply's source numbers by URL key; empty everywhere but a finished reply with sources.
     @Entry var chatCitations: [String: Int] = [:]
+    /// Keeps the transcript where it is while something above its end opens.
+    @Entry var chatStayHere = ChatStayHere()
 }
