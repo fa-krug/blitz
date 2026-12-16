@@ -677,6 +677,12 @@ and the Actions menu's own chords, and dies with the window.
   (`chatStayHere`), while live thinking keeps following its newest line. `TranscriptTail` holds the
   decision in a reference, since a phase and a move told in one update would overwrite each other's
   `@State`. `chat-tail-follow-test` pins the rule.
+- **The transcript has a hosting view of its own.** SwiftUI checks every mounted view whenever its
+  update graph changes, so in the composer's graph, or the palette's, each key cost more with every
+  message. `ChatTranscriptHost` gives it a separate graph on both surfaces. Its content is kept
+  until the chat, the text size or the insets change, so what it draws has to be observed inside it,
+  and any environment object it needs is handed in there. It takes the bars' safe area as insets and
+  still runs beneath them. The little a key still grows by is AppKit's walk over the mounted views.
 - **The chat window's hosting controllers set `sizingOptions = []`.** Left at the default, SwiftUI
   asks for the detail pane's ideal size on every update and measures the whole chat on unwrapped
   lines: about 290 ms per flush on a four-turn chat.

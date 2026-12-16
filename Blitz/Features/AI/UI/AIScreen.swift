@@ -143,14 +143,16 @@ struct AIScreen: PaletteScreen {
 
     func body(selection: Int, scroll: ScrollIntent) -> AnyView {
         AnyView(
-            AIChatView(
-                chat: chat,
-                settings: chatCoordinator.aiSettings,
-                availability: { chatCoordinator.availability(for: chat) },
-                onConfigure: chatCoordinator.showSettings,
-                onAppear: chatCoordinator.prepareForChat,
-                onChoose: { coordinator.send($0) },
-                onQuestion: { chatCoordinator.respond($0, in: chat) }))
+            ChatTranscriptHost(chat: chat) {
+                AIChatView(
+                    chat: chat,
+                    settings: chatCoordinator.aiSettings,
+                    availability: { chatCoordinator.availability(for: chat) },
+                    onConfigure: chatCoordinator.showSettings,
+                    onChoose: { coordinator.send($0) },
+                    onQuestion: { chatCoordinator.respond($0, in: chat) })
+            }
+            .onAppear(perform: chatCoordinator.prepareForChat))
     }
 }
 
@@ -159,7 +161,6 @@ private struct AIChatView: View {
     let settings: AISettingsStore
     let availability: () -> String?
     let onConfigure: () -> Void
-    let onAppear: () -> Void
     let onChoose: (String) -> Void
     let onQuestion: (ChatQuestionInput) -> Void
 
@@ -182,7 +183,6 @@ private struct AIChatView: View {
                     onQuestion: onQuestion)
             }
         }
-        .onAppear(perform: onAppear)
     }
 }
 

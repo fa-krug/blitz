@@ -21,22 +21,23 @@ struct AIChatDetailView: View {
     var body: some View {
         // Stacked, not floated: the transcript ends where the composer begins, never beneath it.
         VStack(spacing: 0) {
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // In the transcript's own frame, so the card can never leave the window.
-                .overlay(alignment: .bottom) {
-                    if showsContext {
-                        HStack {
-                            Spacer(minLength: 0)
-                            ContextCard(report: coordinator.contextReport(for: chat))
-                        }
-                        .frame(maxWidth: Theme.Size.aiChatReadingWidth)
-                        .padding(.horizontal, Theme.Spacing.xxl)
-                        .padding(.bottom, Theme.Spacing.sm)
-                        .transition(.opacity)
-                        .allowsHitTesting(false)
+            ChatTranscriptHost(chat: chat) {
+                AIChatTranscriptPane().environment(coordinator).environment(find)
+            }
+            // In the transcript's own frame, so the card can never leave the window.
+            .overlay(alignment: .bottom) {
+                if showsContext {
+                    HStack {
+                        Spacer(minLength: 0)
+                        ContextCard(report: coordinator.contextReport(for: chat))
                     }
+                    .frame(maxWidth: Theme.Size.aiChatReadingWidth)
+                    .padding(.horizontal, Theme.Spacing.xxl)
+                    .padding(.bottom, Theme.Spacing.sm)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
                 }
+            }
             VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                 if !suggestions.isEmpty, chat.draft.isEmpty {
                     ChatSuggestionChips(choices: suggestions) { coordinator.send($0, in: chat) }
@@ -63,7 +64,25 @@ struct AIChatDetailView: View {
         }
     }
 
-    @ViewBuilder private var content: some View {
+    private var dropHint: some View {
+        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+            .strokeBorder(
+                Theme.Colors.dropTarget,
+                style: StrokeStyle(lineWidth: Theme.Size.dropHintStroke, dash: [Theme.Size.dropHintDash])
+            )
+            .padding(Theme.Spacing.md)
+            .allowsHitTesting(false)
+    }
+}
+
+/// The open conversation, or what an empty one says.
+private struct AIChatTranscriptPane: View {
+    @Environment(AIChatCoordinator.self) private var coordinator
+    @Environment(ChatFindState.self) private var find
+
+    private var chat: AIChatState { coordinator.chats.window }
+
+    var body: some View {
         if chat.session.messages.isEmpty {
             // Read in the body, so a CLI signing in or a provider switched on is seen at once.
             let unavailability = coordinator.availability(for: chat)
@@ -99,16 +118,6 @@ struct AIChatDetailView: View {
                 }
             }
         }
-    }
-
-    private var dropHint: some View {
-        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-            .strokeBorder(
-                Theme.Colors.dropTarget,
-                style: StrokeStyle(lineWidth: Theme.Size.dropHintStroke, dash: [Theme.Size.dropHintDash])
-            )
-            .padding(Theme.Spacing.md)
-            .allowsHitTesting(false)
     }
 }
 
